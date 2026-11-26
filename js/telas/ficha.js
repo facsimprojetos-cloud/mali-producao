@@ -13,6 +13,8 @@ export async function render(el) {
   const abrir = sessionStorage.getItem('mali_ficha_abrir');
   if (abrir) { sessionStorage.removeItem('mali_ficha_abrir'); produtoId = +abrir; }
   if (produtoId) return detalhe(el);
+  if (sairSemSalvar) { window.removeEventListener('beforeunload', sairSemSalvar); sairSemSalvar = null; }
+  st = null; el.onkeydown = null;
   const [todos, [par]] = await Promise.all([ler(db.from('v_custo_produto').select('*').eq('ativo', true).order('produto')), ler(db.from('parametros').select('*').eq('chave', 'custo_minuto'))]);
   const cm = Number(par?.valor?.valor || 0);
   const lista = todos.filter(p => contem(p, ['produto', 'codigo', 'codigo_estoque'], busca) && (!soComFicha || p.itens_mp || p.operacoes || p.componentes));
@@ -82,205 +84,336 @@ function configurarCustoMinuto(v, depois) {
   });
 }
 
+// ===================== Ficha do produto em tela única ("telão") =====================
+// Igual ao app de Engenharia do Apps Script: tudo aberto e editável, "+" para incluir linhas,
+// custo recalculado enquanto digita e "Salvar tudo" grava só as seções alteradas.
+const SECOES = { prod: 'Informações', ficha: 'Ficha do produto', med: 'Medidas', comp: 'Composição', mat: 'Materiais', rot: 'Processos' };
+let st = null;             // estado da ficha aberta
+let sairSemSalvar = null;  // listener de beforeunload
+
+function sujo(sec) { st.sujo.add(sec); pintarSujo(); }
+function pintarSujo() {
+  const el = document.getElementById('fs-status'), bt = document.getElementById('fs-salvar');
+  if (!el) return;
+  const n = st.sujo.size;
+  el.innerHTML = n ? `<b>Alterações não salvas:</b> ${[...st.sujo].map(k => SECOES[k]).join(', ')}` : 'Tudo salvo';
+  el.classList.toggle('pendente', n > 0);
+  bt.disabled = !n || st.salvando;
+  document.querySelectorAll('[data-secao]').forEach(x => x.classList.toggle('alterada', st.sujo.has(x.dataset.secao)));
+}
+function podeSair() { return !st?.sujo.size || window.confirm('Há alterações não salvas nesta ficha. Sair sem salvar?'); }
+
 async function detalhe(el) {
   const pode = tem('cadastros');
   const cad = await cadastros(db);
-  const [[custo], fichaArr, roteiro, ft, medidas, mps, comp, todos] = await Promise.all([
+  const [[custo], fichaArr, roteiro, ft, medidas, mps, comp, todos, forn] = await Promise.all([
     ler(db.from('v_custo_produto').select('*').eq('produto_id', produtoId)),
     ler(db.from('fichas_produto').select('*').eq('produto_id', produtoId)),
     ler(db.from('produto_processos').select('*, processos(nome)').eq('produto_id', produtoId).order('sequencia')),
     ler(db.from('ficha_tecnica').select('*, materias_primas(nome, unidade, valor, tipo, fornecedor, fornecedores(nome))').eq('produto_id', produtoId)),
     ler(db.from('ficha_medidas').select('*').eq('produto_id', produtoId).order('ordem').order('id')),
-    ler(db.from('materias_primas').select('*').eq('ativo', true).order('nome')),
+    ler(db.from('materias_primas').select('*, fornecedores(nome)').order('nome')),
     ler(db.from('composicao').select('*').eq('produto_id', produtoId).order('id')),
-    ler(db.from('v_custo_produto').select('produto_id, produto, codigo, codigo_estoque, custo_mp, tempo_seg, custo_interno, ativo').order('produto')),
+    ler(db.from('v_custo_produto').select('produto_id, produto, codigo, codigo_estoque, custo_mp, tempo_seg, custo_interno, valor_faccao, ativo').order('produto')),
+    ler(db.from('fornecedores').select('id, nome, ativo').order('nome')),
   ]);
   const prod = cad.produtos.find(p => p.id === produtoId);
+  if (!prod) { produtoId = null; return render(el); }
   const fp = fichaArr[0] || {};
   const tams = cad.tamanhos.filter(t => t.ativo).map(t => t.nome);
-  const cm = Number(custo.custo_minuto || 0);
   const porId = new Map(todos.map(x => [x.produto_id, x]));
-  const fornec = (m) => m.fornecedores?.nome || m.fornecedor || '';
+  const mpPorId = new Map(mps.map(m => [m.id, m]));
+  st = {
+    sujo: new Set(), salvando: false, pode, tams, porId, mpPorId, mps, forn, cm: Number(custo.custo_minuto || 0),
+    prod: { nome: prod.nome, preco: prod.preco, valor_faccao: prod.valor_faccao, estamparia_apos: prod.estamparia_apos, obs: prod.obs },
+    ficha: { referencia: fp.referencia || '', criacao: fp.criacao || '', pilotagem: fp.pilotagem || '', grade: fp.grade || '', info_corte: fp.info_corte || '', obs: fp.obs || '' },
+    med: medidas.map(m => ({ id: m.id, descricao: m.descricao, v: { ...(m.medidas || {}) } })),
+    comp: comp.map(c => ({ id: c.id, componente_id: c.componente_id, qtd: c.qtd, ativo: c.ativo })),
+    mat: ft.map(x => ({ id: x.id, materia_prima_id: x.materia_prima_id, consumo: x.consumo, obs: x.obs || '' })),
+    rot: roteiro.map(r => ({ nome: r.processos?.nome || '', tempo: r.tempo_seg })),
+  };
+  const dis = pode ? '' : 'disabled';
+  const inp = (sec, k, v, extra = '') => `<input class="inp" data-s="${sec}" data-k="${k}" value="${h(v ?? '')}" ${dis} ${extra}>`;
   el.innerHTML = `
-    <div class="cab"><div><button class="btn peq" id="voltar">← Produtos</button><h1 style="margin-top:8px">${h(prod.nome)}</h1>
-      <p>${[prod.codigo ? `Produção <b>${h(prod.codigo)}</b>` : '', prod.codigo_estoque ? `Estoque <b>${h(prod.codigo_estoque)}</b>` : ''].filter(Boolean).join(' · ')} ${prod.estamparia_apos ? chip('Estampa após produção', 'acento') : ''}</p></div>
-      <div class="acoes"><button class="btn pri" id="imp-faccao" title="Para enviar à facção: fotos, medidas, materiais e operações — sem custos">🖨 Ficha técnica (facção)</button>
-      <button class="btn" id="imp-interna" title="Uso interno: a ficha completa com custos de matéria-prima e mão de obra">💰 Ficha de custos (interna)</button></div></div>
-    <div class="grade g4">
-      <div class="kpi"><div class="rot">Custo matéria-prima</div><div class="val">${moeda(custo.custo_mp)}</div>${custo.componentes ? `<div class="peq muted">próprio ${moeda(custo.custo_mp_proprio)} + componentes ${moeda(custo.custo_mp_componentes)}</div>` : ''}</div>
-      <div class="kpi"><div class="rot">Tempo por peça</div><div class="val">${num(custo.tempo_seg / 60, 1)} min</div><div class="peq muted">${num(custo.tempo_seg)} s</div></div>
-      <div class="kpi"><div class="rot">Custo interno (MP + costura)</div><div class="val">${moeda(custo.custo_interno)}</div><div class="peq muted">costura ${moeda(custo.custo_costura)}${cm ? ` · ${moeda(cm, 4)}/min` : ' · defina o custo por minuto'}</div></div>
-      <div class="kpi"><div class="rot">Custo com facção (MP + facção)</div><div class="val">${custo.custo_faccao != null ? moeda(custo.custo_faccao) : '—'}</div><div class="peq muted">facção ${prod.valor_faccao != null ? moeda(prod.valor_faccao) : '—'}</div></div>
+    <div class="fs-topo">
+      <button class="btn peq" id="voltar">← Produtos</button>
+      <label class="campo fs-busca">Abrir outro produto<select id="trocar">${todos.filter(x => x.ativo || x.produto_id === produtoId).map(x => `<option value="${x.produto_id}" ${x.produto_id === produtoId ? 'selected' : ''}>${h((x.codigo ? x.codigo + ' — ' : '') + x.produto)}</option>`).join('')}</select></label>
+      ${pode ? '<button class="btn" id="novo-prod">+ Novo produto</button>' : ''}
+      <div class="acoes" style="margin-left:auto"><button class="btn pri" id="imp-faccao" title="Para enviar à facção: fotos, medidas, materiais e operações — sem custos">🖨 Ficha técnica (facção)</button>
+        <button class="btn" id="imp-interna" title="Uso interno: com custos de matéria-prima e mão de obra">💰 Ficha de custos (interna)</button></div>
     </div>
+    <div class="cab" style="margin-bottom:10px"><div><h1 id="fs-titulo">${h(prod.nome)}</h1>
+      <p>${[prod.codigo ? `Produção <b>${h(prod.codigo)}</b>` : '', prod.codigo_estoque ? `Estoque <b>${h(prod.codigo_estoque)}</b>` : ''].filter(Boolean).join(' · ') || 'Sem código'}</p></div></div>
+    <div class="custo-faixa" id="fs-kpis"></div>
 
-    <div class="card" style="margin-top:14px"><div class="linha1"><h2><span class="secao-num">1</span>Informações do produto</h2>${pode ? '<button class="btn peq" id="ed-info">Editar</button>' : ''}</div>
-      <div class="grade g3 peq">
-        <div><b>Produto:</b> ${h(prod.nome)}</div><div><b>Código de produção:</b> ${h(prod.codigo || '—')}</div><div><b>Código de estoque:</b> ${h(prod.codigo_estoque || '—')}</div>
-        <div><b>Preço de venda:</b> ${prod.preco != null ? moeda(prod.preco) : '—'}</div><div><b>Valor facção/peça:</b> ${prod.valor_faccao != null ? moeda(prod.valor_faccao) : '—'}</div>
-        <div><b>Estamparia após produção:</b> ${prod.estamparia_apos ? 'Sim' : 'Não'}</div>
-      </div>${prod.foto_url ? `<div style="margin-top:10px"><a href="${h(prod.foto_url)}" target="_blank" rel="noopener"><img src="${h(prod.foto_url)}" alt="" style="max-height:140px;border-radius:8px;border:1px solid var(--linha)"></a></div>` : ''}</div>
+    <section class="card fs-sec" data-secao="prod"><div class="linha1"><h2><span class="secao-num">1</span>Informações do produto</h2></div>
+      <div class="grade g4">
+        <label class="campo" style="grid-column:span 2">Nome do produto${inp('prod', 'nome', st.prod.nome, 'required')}</label>
+        <label class="campo">Código de produção<input class="inp" value="${h(prod.codigo || '')}" disabled title="Gerado no cadastro; não muda"></label>
+        <label class="campo">Código de estoque<input class="inp" value="${h(prod.codigo_estoque || '')}" disabled title="Gerado no cadastro; não muda"></label>
+        <label class="campo">Preço de venda (R$)${inp('prod', 'preco', st.prod.preco, 'type="number" step="0.01" min="0"')}</label>
+        <label class="campo">Valor pago à facção/peça (R$)${inp('prod', 'valor_faccao', st.prod.valor_faccao, 'type="number" step="0.01" min="0"')}</label>
+        <label class="campo">Estamparia após produção?<select class="inp" data-s="prod" data-k="estamparia_apos" ${dis}><option value="1" ${st.prod.estamparia_apos ? 'selected' : ''}>SIM</option><option value="0" ${st.prod.estamparia_apos ? '' : 'selected'}>NÃO</option></select></label>
+        <label class="campo">Observação${inp('prod', 'obs', st.prod.obs)}</label>
+      </div></section>
 
-    <div class="card" style="margin-top:14px"><div class="linha1"><h2><span class="secao-num">2</span>Ficha do produto</h2>${pode ? '<button class="btn peq" id="ed-ficha">Editar</button>' : ''}</div>
-      <div class="grade g3 peq">
-        <div><b>Referência:</b> ${h(fp.referencia || '—')}</div><div><b>Criação:</b> ${h(fp.criacao || '—')}</div><div><b>Pilotagem:</b> ${h(fp.pilotagem || '—')}</div>
-        <div><b>Grade:</b> ${h(fp.grade || '—')}</div><div style="grid-column:span 2"><b>Informação de corte:</b> ${h(fp.info_corte || '—')}</div>
-        ${fp.obs ? `<div style="grid-column:1/-1"><b>Obs.:</b> ${h(fp.obs)}</div>` : ''}
-      </div>
-      <div class="fotos">${fotoSlot(fp, 'frente', pode)}${fotoSlot(fp, 'costas', pode)}<p class="muted peq" style="flex:1 1 200px;max-width:320px;align-self:flex-end">As fotos de frente e costas saem grandes na ficha técnica impressa (facção e interna).${pode ? ' Toque no quadro para enviar ou trocar.' : ''}</p></div>
-    </div>
+    <section class="card fs-sec" data-secao="ficha"><div class="linha1"><h2><span class="secao-num">2</span>Ficha do produto</h2></div>
+      <div class="fs-ficha"><div class="fotos" style="margin-top:0">${fotoSlot(fp, 'frente', pode)}${fotoSlot(fp, 'costas', pode)}</div>
+        <div class="grade g3" style="flex:1;align-content:start">
+          <label class="campo">Referência${inp('ficha', 'referencia', st.ficha.referencia)}</label>
+          <label class="campo">Criação${inp('ficha', 'criacao', st.ficha.criacao)}</label>
+          <label class="campo">Pilotagem${inp('ficha', 'pilotagem', st.ficha.pilotagem)}</label>
+          <label class="campo">Grade${inp('ficha', 'grade', st.ficha.grade, 'placeholder="P, M, G, GG"')}</label>
+          <label class="campo" style="grid-column:span 2">Informação de corte<textarea class="inp" rows="2" data-s="ficha" data-k="info_corte" ${dis}>${h(st.ficha.info_corte)}</textarea></label>
+          <label class="campo" style="grid-column:1/-1">Observações<textarea class="inp" rows="2" data-s="ficha" data-k="obs" ${dis}>${h(st.ficha.obs)}</textarea></label>
+        </div></div>
+      ${pode ? '<p class="muted peq" style="margin:8px 0 0">Fotos: toque no quadro para enviar ou trocar (são salvas na hora).</p>' : ''}</section>
 
-    <div class="card" style="margin-top:14px"><div class="linha1"><h2><span class="secao-num">3</span>Ficha de medidas (cm)</h2>${pode ? '<button class="btn peq" id="add-med">+ Adicionar medida</button>' : ''}</div>
-      <div class="tabela-wrap"><table><thead><tr><th>Descrição</th>${tams.map(t => `<th class="n">${h(t)}</th>`).join('')}<th></th></tr></thead>
-      <tbody>${medidas.map(m => `<tr><td>${h(m.descricao)}</td>${tams.map(t => `<td class="n">${h(m.medidas?.[t] ?? '')}</td>`).join('')}
-        <td>${pode ? `<div class="acoes"><button class="btn peq" data-edmed="${m.id}">Editar</button><button class="btn peq perigo" data-delmed="${m.id}">🗑</button></div>` : ''}</td></tr>`).join('') || `<tr><td colspan="${tams.length + 2}" class="vazio">Sem medidas.</td></tr>`}</tbody></table></div></div>
+    <section class="card fs-sec" data-secao="med"><div class="linha1"><h2><span class="secao-num">3</span>Ficha de medidas <span class="muted peq">(cm)</span></h2>${pode ? '<button class="btn peq" data-add="med">+ Adicionar medida</button>' : ''}</div>
+      <div class="tabela-wrap"><table class="fs-tab"><thead><tr><th>Descrição</th>${tams.map(t => `<th class="n" style="width:110px">${h(t)}</th>`).join('')}<th style="width:44px"></th></tr></thead><tbody id="tb-med"></tbody></table></div></section>
 
-    <div class="card" style="margin-top:14px"><div class="linha1"><h2><span class="secao-num">4</span>Composição do produto</h2>${pode ? '<button class="btn peq" id="add-comp">Vincular componente</button>' : ''}</div>
-      <p class="muted peq">Para conjuntos e kits: vincule as peças que compõem este produto. Materiais e processos são de cada componente; o custo do conjunto soma componente × quantidade.</p>
-      <div class="tabela-wrap"><table><thead><tr><th>Componente</th><th>Código</th><th class="n">Qtd</th><th class="n">MP</th><th class="n">Tempo</th><th class="n">Custo interno</th><th>Status</th><th></th></tr></thead>
-      <tbody>${comp.map(c => { const x = porId.get(c.componente_id) || {}; return `<tr><td class="forte"><a href="#" data-abrir="${c.componente_id}">${h(x.produto || '?')}</a></td><td>${h(x.codigo || '')}${x.codigo_estoque ? ` · ${h(x.codigo_estoque)}` : ''}</td>
-        <td class="n">${num(c.qtd)}</td><td class="n">${moeda(x.custo_mp)}</td><td class="n">${min(x.tempo_seg)}</td><td class="n">${moeda(c.qtd * (x.custo_interno || 0))}</td>
-        <td>${c.ativo ? chip('Ativo', 'ok') : chip('Inativo', 'erro')}</td>
-        <td>${pode ? `<div class="acoes"><button class="btn peq" data-edcomp="${c.id}">Editar</button><button class="btn peq" data-tgcomp="${c.id}">${c.ativo ? 'Inativar' : 'Reativar'}</button></div>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="8" class="vazio">Sem componentes (produto simples).</td></tr>'}</tbody></table></div></div>
+    <section class="card fs-sec" data-secao="comp"><div class="linha1"><h2><span class="secao-num">4</span>Composição do produto <span class="chip">opcional</span></h2>${pode ? '<button class="btn peq" data-add="comp">+ Adicionar componente</button>' : ''}</div>
+      <p class="muted peq" style="margin-top:-4px">Para conjuntos e kits (ex.: TOP CAROL + SHORT CAROL = CONJUNTO CAROL). Materiais e processos ficam na ficha de cada componente; o custo do conjunto soma componente × quantidade.</p>
+      <div class="tabela-wrap"><table class="fs-tab"><thead><tr><th>Componente</th><th class="n" style="width:110px">Qtd</th><th class="n">MP</th><th class="n">Tempo</th><th class="n">Custo interno</th><th style="width:90px">Ativo</th><th style="width:44px"></th></tr></thead><tbody id="tb-comp"></tbody></table></div></section>
 
-    <div class="card" style="margin-top:14px"><div class="linha1"><h2><span class="secao-num">5</span>Ficha de materiais</h2>${pode ? '<button class="btn peq" id="add-mp">+ Adicionar linha</button>' : ''}</div>
-      <div class="tabela-wrap"><table><thead><tr><th>Tipo</th><th>Material</th><th>Un.</th><th class="n">Consumo</th><th class="n">Valor unitário</th><th>Fornecedor</th><th class="n">Custo</th><th></th></tr></thead>
-      <tbody>${ft.map(x => `<tr><td>${h(x.materias_primas.tipo || '')}</td><td>${h(x.materias_primas.nome)}</td><td>${h(x.materias_primas.unidade)}</td><td class="n">${num(x.consumo, 4)}</td><td class="n">${moeda(x.materias_primas.valor)}</td><td>${h(fornec(x.materias_primas))}</td>
-        <td class="n forte">${moeda(x.consumo * x.materias_primas.valor)}</td><td>${pode ? `<div class="acoes"><button class="btn peq" data-edmp="${x.id}">Editar</button><button class="btn peq perigo" data-delmp="${x.id}">🗑</button></div>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="vazio">Sem materiais.</td></tr>'}</tbody>
-      <tfoot><tr class="grupo"><td colspan="6">Custo de materiais da peça</td><td class="n">${moeda(custo.custo_mp_proprio)}</td><td></td></tr></tfoot></table></div>
-      <p class="muted peq">O custo usa sempre o valor atual da matéria-prima: mudou o preço no cadastro, todas as fichas se atualizam.</p></div>
+    <section class="card fs-sec" data-secao="mat"><div class="linha1"><h2><span class="secao-num">5</span>Ficha de materiais</h2>
+      ${pode ? '<div class="acoes"><button class="btn peq" id="novo-mat">+ Novo material</button><button class="btn peq acento" data-add="mat">+ Adicionar linha</button></div>' : ''}</div>
+      <div class="tabela-wrap"><table class="fs-tab"><thead><tr><th style="width:110px">Tipo</th><th>Material</th><th style="width:80px">Un.</th><th class="n" style="width:120px">Consumo</th><th class="n">Valor unit.</th><th>Fornecedor</th><th class="n">Custo</th><th>Obs.</th><th style="width:44px"></th></tr></thead>
+        <tbody id="tb-mat"></tbody><tfoot><tr class="grupo"><td colspan="6">Custo de materiais da peça</td><td class="n" id="tot-mat"></td><td colspan="2"></td></tr></tfoot></table></div>
+      <p class="muted peq" style="margin:8px 0 0">Tipo, unidade, valor e fornecedor vêm do cadastro da matéria-prima — mudou o preço lá, a ficha acompanha.</p></section>
 
-    <div class="card" style="margin-top:14px"><div class="linha1"><h2><span class="secao-num">6</span>Ficha de processos</h2>${pode ? '<button class="btn peq" id="ed-rot">Editar processos</button>' : ''}</div>
-      <div class="tabela-wrap"><table><thead><tr><th>#</th><th>Operação</th><th class="n">Tempo (s)</th><th class="n">Custo${cm ? ` (${moeda(cm, 4)}/min)` : ''}</th></tr></thead>
-      <tbody>${roteiro.map(r => `<tr><td>${r.sequencia}</td><td>${h(r.processos?.nome)}</td><td class="n">${num(r.tempo_seg)}</td><td class="n">${cm ? moeda(r.tempo_seg / 60 * cm, 4) : '—'}</td></tr>`).join('') || '<tr><td colspan="4" class="vazio">Sem processos.</td></tr>'}</tbody>
-      <tfoot><tr class="grupo"><td colspan="2">Total da peça</td><td class="n">${num(custo.tempo_proprio)} s (${num(custo.tempo_proprio / 60, 1)} min)</td><td class="n">${cm ? moeda(custo.tempo_proprio / 60 * cm) : '—'}</td></tr></tfoot></table></div></div>`;
+    <section class="card fs-sec" data-secao="rot"><div class="linha1"><h2><span class="secao-num">6</span>Ficha de processos</h2>${pode ? '<button class="btn peq acento" data-add="rot">+ Adicionar processo</button>' : ''}</div>
+      <datalist id="lista-proc">${cad.processos.filter(p => p.ativo).map(p => `<option value="${h(p.nome)}">`).join('')}</datalist>
+      <div class="tabela-wrap"><table class="fs-tab"><thead><tr><th style="width:96px">Seq.</th><th>Operação</th><th class="n" style="width:130px">Tempo (s)</th><th class="n">min/pç</th><th class="n">Custo</th><th style="width:44px"></th></tr></thead>
+        <tbody id="tb-rot"></tbody><tfoot><tr class="grupo"><td colspan="2">Total da peça</td><td class="n" id="tot-seg"></td><td class="n" id="tot-min"></td><td class="n" id="tot-mo"></td><td></td></tr></tfoot></table></div></section>
 
-  const re = () => render(el);
-  el.querySelector('#voltar').onclick = () => { produtoId = null; render(el); };
-  const imp = (interna) => imprimirFicha(interna, prod, fp, roteiro, ft, medidas, tams, custo, comp, porId);
+    ${pode ? `<div class="fs-rodape"><span id="fs-status"></span><button class="btn" id="fs-descartar">Descartar alterações</button><button class="btn acento" id="fs-salvar">💾 Salvar tudo <span class="muted peq" style="color:inherit;opacity:.8">(Ctrl+S)</span></button></div>` : ''}`;
+
+  desenharMed(); desenharComp(); desenharMat(); desenharRot(); totais(); if (pode) pintarSujo();
+
+  // edição dos campos simples e das linhas (sem redesenhar a tela, para não perder o foco)
+  el.addEventListener('input', (e) => {
+    const t = e.target, s = t.dataset.s; if (!s) return;
+    if (s === 'prod' || s === 'ficha') {
+      st[s][t.dataset.k] = t.dataset.k === 'estamparia_apos' ? t.value === '1' : t.value;
+      if (s === 'prod' && t.dataset.k === 'nome') document.getElementById('fs-titulo').textContent = t.value;
+    } else {
+      const lin = st[s][+t.dataset.i]; if (!lin) return;
+      if (s === 'med' && t.dataset.k.startsWith('t_')) lin.v[t.dataset.k.slice(2)] = t.value;
+      else lin[t.dataset.k] = t.type === 'checkbox' ? t.checked : t.value;
+      if (s === 'mat' && t.dataset.k === 'materia_prima_id') { lin.materia_prima_id = +t.value || null; desenharMat(); }
+      if (s === 'comp' && t.dataset.k === 'componente_id') { lin.componente_id = +t.value || null; desenharComp(); }
+    }
+    sujo(s); totais();
+  });
+  el.addEventListener('change', (e) => { if (e.target.matches('select[data-s], input[type=checkbox][data-s]')) e.target.dispatchEvent(new Event('input', { bubbles: true })); });
+  el.addEventListener('click', (e) => {
+    const add = e.target.closest('[data-add]'), rm = e.target.closest('[data-rm]'), mv = e.target.closest('[data-mv]');
+    if (add) {
+      const s = add.dataset.add;
+      if (s === 'med') st.med.push({ id: null, descricao: '', v: {} });
+      if (s === 'comp') st.comp.push({ id: null, componente_id: null, qtd: 1, ativo: true });
+      if (s === 'mat') st.mat.push({ id: null, materia_prima_id: null, consumo: '', obs: '' });
+      if (s === 'rot') st.rot.push({ nome: '', tempo: '' });
+      sujo(s); redesenhar(s); totais();
+      const linhas = document.querySelectorAll(`#tb-${s} tr`); linhas[linhas.length - 1]?.querySelector('input,select')?.focus();
+    }
+    if (rm) { const [s, i] = rm.dataset.rm.split(':'); st[s].splice(+i, 1); sujo(s); redesenhar(s); totais(); }
+    if (mv) { const [i, d] = mv.dataset.mv.split(':').map(Number), j = i + d; if (j < 0 || j >= st.rot.length) return; [st.rot[i], st.rot[j]] = [st.rot[j], st.rot[i]]; sujo('rot'); desenharRot(); totais(); }
+    const ab = e.target.closest('[data-abrir]'); if (ab) { e.preventDefault(); if (podeSair()) { st.sujo.clear(); produtoId = +ab.dataset.abrir; render(el); } }
+  });
+
+  const re = () => { st.sujo.clear(); render(el); };
+  el.querySelector('#voltar').onclick = () => { if (podeSair()) { st.sujo.clear(); produtoId = null; render(el); } };
+  el.querySelector('#trocar').onchange = (e) => { if (podeSair()) { st.sujo.clear(); produtoId = +e.target.value; render(el); } else e.target.value = produtoId; };
+  el.querySelector('#novo-prod')?.addEventListener('click', () => { if (podeSair()) novoProduto(null, re); });
+  const imp = (interna) => {
+    if (st.sujo.size && !window.confirm('A ficha impressa usa o que está salvo. Há alterações não salvas — imprimir mesmo assim?')) return;
+    imprimirFicha(interna, prod, fp, roteiro, ft, medidas, tams, custo, comp, porId);
+  };
   el.querySelector('#imp-faccao').onclick = () => imp(false);
   el.querySelector('#imp-interna').onclick = () => imp(true);
-  el.querySelectorAll('[data-foto]').forEach(x => x.onclick = (e) => {
-    if (e.target.closest('[data-delfoto]')) return;
-    if (pode) escolherFoto(x.dataset.foto, fp, re);
-  });
+  el.querySelectorAll('[data-foto]').forEach(x => x.onclick = (e) => { if (e.target.closest('[data-delfoto]')) return; if (pode) escolherFoto(x.dataset.foto, fp, () => recarregarMantendo(el)); });
   el.querySelectorAll('[data-delfoto]').forEach(b => b.onclick = async (e) => {
     e.stopPropagation();
     if (!await confirmar('Remover foto', `Remover a foto ${b.dataset.delfoto === 'frente' ? 'da frente' : 'das costas'}?`, 'Remover', 'perigo')) return;
-    await trocarFoto(b.dataset.delfoto, fp, null); re();
+    await trocarFoto(b.dataset.delfoto, fp, null); recarregarMantendo(el);
   });
-  el.querySelectorAll('[data-abrir]').forEach(a => a.onclick = (e) => { e.preventDefault(); produtoId = +a.dataset.abrir; render(el); });
-  el.querySelector('#ed-info')?.addEventListener('click', async () => {
-    const v = await formModal({ titulo: 'Informações do produto', texto: `Códigos: produção <b>${h(prod.codigo || '—')}</b> · estoque <b>${h(prod.codigo_estoque || '—')}</b> (não mudam depois do cadastro).`, campos: [
-      { k: 'nome', r: 'Produto', valor: prod.nome, req: true }, { k: 'preco', r: 'Preço de venda (R$)', tipo: 'number', valor: prod.preco },
-      { k: 'valor_faccao', r: 'Valor pago à facção por peça (R$)', tipo: 'number', valor: prod.valor_faccao }, { k: 'foto_url', r: 'Link da foto', valor: prod.foto_url },
-      { k: 'estamparia_apos', r: 'Vai para estamparia depois da produção', tipo: 'bool', valor: prod.estamparia_apos }, { k: 'obs', r: 'Observação', valor: prod.obs }] });
-    if (!v) return;
-    v.nome = v.nome.toUpperCase().replace(/\s+/g, ' ');
-    const { error } = await db.from('produtos').update(v).eq('id', produtoId);
-    if (error) return toast(msgErro(error), 'erro');
-    limparCache(); toast('Produto salvo.', 'ok'); re();
-  });
-  const formComp = async (c) => {
-    const opc = todos.filter(x => x.produto_id !== produtoId && (x.ativo || x.produto_id === c?.componente_id)).map(x => [x.produto_id, `${x.produto}${x.codigo ? ` (${x.codigo})` : ''}`]);
-    const v = await formModal({ titulo: c ? 'Editar componente' : 'Vincular componente', campos: [
-      { k: 'componente_id', r: 'Componente', tipo: 'select', opcoes: opc, valor: c?.componente_id, req: true },
-      { k: 'qtd', r: 'Quantidade no conjunto/kit', tipo: 'number', min: 0.001, valor: c?.qtd ?? 1, req: true }, { k: 'obs', r: 'Observação', valor: c?.obs }] });
-    if (!v) return;
-    const dados = { produto_id: produtoId, componente_id: +v.componente_id, qtd: v.qtd, obs: v.obs, ativo: true };
-    const { error } = c ? await db.from('composicao').update(dados).eq('id', c.id) : await db.from('composicao').upsert(dados, { onConflict: 'produto_id,componente_id' });
-    if (error) return toast(msgErro(error), 'erro');
-    toast('Composição salva.', 'ok'); re();
-  };
-  el.querySelector('#add-comp')?.addEventListener('click', () => formComp(null));
-  el.querySelectorAll('[data-edcomp]').forEach(b => b.onclick = () => formComp(comp.find(x => String(x.id) === b.dataset.edcomp)));
-  el.querySelectorAll('[data-tgcomp]').forEach(b => b.onclick = async () => {
-    const c = comp.find(x => String(x.id) === b.dataset.tgcomp);
-    const { error } = await db.from('composicao').update({ ativo: !c.ativo }).eq('id', c.id);
-    if (error) return toast(msgErro(error), 'erro'); re();
-  });
-  el.querySelector('#ed-ficha')?.addEventListener('click', async () => {
-    const v = await formModal({ titulo: 'Ficha do produto', largo: true, campos: [
-      { k: 'referencia', r: 'Referência', valor: fp.referencia }, { k: 'criacao', r: 'Criação', valor: fp.criacao }, { k: 'pilotagem', r: 'Pilotagem', valor: fp.pilotagem },
-      { k: 'grade', r: 'Grade', valor: fp.grade },
-      { k: 'info_corte', r: 'Informação de corte', tipo: 'textarea', valor: fp.info_corte }, { k: 'obs', r: 'Observações', tipo: 'textarea', valor: fp.obs }] });
-    if (!v) return;
-    const { error } = await db.from('fichas_produto').upsert({ produto_id: produtoId, ...v, atualizado_em: new Date().toISOString() });
-    if (error) return toast(msgErro(error), 'erro');
-    toast('Ficha salva.', 'ok'); re();
-  });
-  el.querySelector('#ed-rot')?.addEventListener('click', () => editarRoteiro(cad, roteiro, re));
-  const formMp = async (x) => {
-    const v = await formModal({ titulo: x ? 'Editar consumo' : 'Adicionar matéria-prima', campos: [
-      { k: 'mp', r: 'Matéria-prima', tipo: 'select', opcoes: mps.map(m => [m.id, `${m.tipo} · ${m.nome} (${m.unidade} · ${moeda(m.valor)})`]), valor: x?.materia_prima_id, req: true },
-      { k: 'consumo', r: 'Consumo por peça (na unidade da matéria-prima)', tipo: 'number', min: 0.0001, valor: x?.consumo, req: true }, { k: 'obs', r: 'Observação', valor: x?.obs }] });
-    if (!v) return;
-    const dados = { produto_id: produtoId, materia_prima_id: +v.mp, consumo: v.consumo, obs: v.obs };
-    const { error } = x ? await db.from('ficha_tecnica').update(dados).eq('id', x.id) : await db.from('ficha_tecnica').insert(dados);
-    if (error) return toast(msgErro(error), 'erro');
-    toast('Salvo.', 'ok'); re();
-  };
-  el.querySelector('#add-mp')?.addEventListener('click', () => formMp(null));
-  el.querySelectorAll('[data-edmp]').forEach(b => b.onclick = () => formMp(ft.find(x => String(x.id) === b.dataset.edmp)));
-  el.querySelectorAll('[data-delmp]').forEach(b => b.onclick = async () => {
-    if (!await confirmar('Remover', 'Remover esta matéria-prima da ficha?', 'Remover', 'perigo')) return;
-    const { error } = await db.from('ficha_tecnica').delete().eq('id', +b.dataset.delmp);
-    if (error) return toast(msgErro(error), 'erro'); re();
-  });
-  const formMed = async (m) => {
-    const v = await formModal({ titulo: m ? 'Editar medida' : 'Nova medida', campos: [{ k: 'descricao', r: 'Descrição', valor: m?.descricao, req: true },
-      ...tams.map(t => ({ k: 't_' + t, r: t, valor: m?.medidas?.[t] })), { k: 'ordem', r: 'Ordem', tipo: 'number', valor: m?.ordem ?? medidas.length + 1 }] });
-    if (!v) return;
-    const med = {}; tams.forEach(t => { if (v['t_' + t]) med[t] = v['t_' + t]; });
-    const dados = { produto_id: produtoId, descricao: v.descricao, medidas: med, ordem: v.ordem || 0 };
-    const { error } = m ? await db.from('ficha_medidas').update(dados).eq('id', m.id) : await db.from('ficha_medidas').insert(dados);
-    if (error) return toast(msgErro(error), 'erro');
-    toast('Salvo.', 'ok'); re();
-  };
-  el.querySelector('#add-med')?.addEventListener('click', () => formMed(null));
-  el.querySelectorAll('[data-edmed]').forEach(b => b.onclick = () => formMed(medidas.find(x => String(x.id) === b.dataset.edmed)));
-  el.querySelectorAll('[data-delmed]').forEach(b => b.onclick = async () => {
-    if (!await confirmar('Remover', 'Remover esta medida?', 'Remover', 'perigo')) return;
-    const { error } = await db.from('ficha_medidas').delete().eq('id', +b.dataset.delmed);
-    if (error) return toast(msgErro(error), 'erro'); re();
-  });
+  el.querySelector('#novo-mat')?.addEventListener('click', () => novoMaterial());
+  el.querySelector('#fs-salvar')?.addEventListener('click', () => salvarTudo(el));
+  el.querySelector('#fs-descartar')?.addEventListener('click', async () => { if (st.sujo.size && await confirmar('Descartar', 'Descartar as alterações não salvas?', 'Descartar', 'perigo')) re(); });
+  if (sairSemSalvar) window.removeEventListener('beforeunload', sairSemSalvar);
+  sairSemSalvar = (e) => { if (st?.sujo.size && document.getElementById('fs-salvar')) { e.preventDefault(); e.returnValue = ''; } };
+  window.addEventListener('beforeunload', sairSemSalvar);
+  el.onkeydown = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (st.sujo.size) salvarTudo(el); } };
 }
 
-function linhaRot(cad, r = {}) {
-  return `<tr><td><button type="button" class="btn peq" data-up>↑</button><button type="button" class="btn peq" data-down>↓</button></td>
-    <td><input class="inp" list="lista-proc" data-c="proc" placeholder="escolha da lista de operações" value="${h(r.processos?.nome || r.nome || '')}" style="width:100%;min-width:260px"></td>
-    <td><input class="inp num" type="number" min="0" step="any" data-c="tempo" value="${h(r.tempo_seg ?? '')}"></td>
-    <td><button type="button" class="btn peq perigo" data-rm>×</button></td></tr>`;
+// Foto enviada: recarrega a ficha sem perder o que ainda não foi salvo nas outras seções
+async function recarregarMantendo(el) {
+  if (st.sujo.size) { toast('Foto salva. Salve também as outras alterações.', 'ok'); return; }
+  render(el);
 }
 
-function editarRoteiro(cad, roteiro, depois) {
+function redesenhar(s) { ({ med: desenharMed, comp: desenharComp, mat: desenharMat, rot: desenharRot })[s](); }
+const rmBtn = (s, i) => st.pode ? `<button class="btn peq perigo" data-rm="${s}:${i}" title="Remover linha">×</button>` : '';
+const dis = () => st.pode ? '' : 'disabled';
+
+function desenharMed() {
+  document.getElementById('tb-med').innerHTML = st.med.map((m, i) => `<tr>
+    <td><input class="inp" data-s="med" data-i="${i}" data-k="descricao" value="${h(m.descricao)}" placeholder="Ex.: CAVA DOBRADA" ${dis()}></td>
+    ${st.tams.map(t => `<td><input class="inp n" data-s="med" data-i="${i}" data-k="t_${h(t)}" value="${h(m.v[t] ?? '')}" ${dis()}></td>`).join('')}<td>${rmBtn('med', i)}</td></tr>`).join('')
+    || `<tr><td colspan="${st.tams.length + 2}" class="vazio">Nenhuma medida. Use “+ Adicionar medida”.</td></tr>`;
+}
+function desenharComp() {
+  const opc = [...st.porId.values()].filter(x => x.produto_id !== produtoId && x.ativo);
+  document.getElementById('tb-comp').innerHTML = st.comp.map((c, i) => {
+    const x = st.porId.get(c.componente_id) || {};
+    return `<tr><td><select class="inp" data-s="comp" data-i="${i}" data-k="componente_id" ${dis()}><option value="">Selecione o componente…</option>${opc.map(o => `<option value="${o.produto_id}" ${o.produto_id === c.componente_id ? 'selected' : ''}>${h((o.codigo ? o.codigo + ' — ' : '') + o.produto)}</option>`).join('')}</select>
+      ${c.componente_id ? `<a href="#" class="peq" data-abrir="${c.componente_id}">abrir ficha do componente →</a>` : ''}</td>
+      <td><input class="inp n" type="number" min="0.001" step="any" data-s="comp" data-i="${i}" data-k="qtd" value="${h(c.qtd)}" ${dis()}></td>
+      <td class="n">${c.componente_id ? moeda(x.custo_mp) : '—'}</td><td class="n">${c.componente_id ? min(x.tempo_seg) : '—'}</td><td class="n" data-ci="${i}"></td>
+      <td><label class="peq"><input type="checkbox" data-s="comp" data-i="${i}" data-k="ativo" ${c.ativo ? 'checked' : ''} ${dis()}> ativo</label></td><td>${rmBtn('comp', i)}</td></tr>`;
+  }).join('') || '<tr><td colspan="7" class="vazio">Produto simples (sem componentes).</td></tr>';
+}
+function opcoesMat(sel) {
+  const grupos = {};
+  st.mps.filter(m => m.ativo || m.id === sel).forEach(m => (grupos[m.tipo] = grupos[m.tipo] || []).push(m));
+  return Object.keys(grupos).sort().map(g => `<optgroup label="${h(g)}">${grupos[g].map(m => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${h(m.nome)}</option>`).join('')}</optgroup>`).join('');
+}
+function desenharMat() {
+  document.getElementById('tb-mat').innerHTML = st.mat.map((l, i) => {
+    const m = st.mpPorId.get(l.materia_prima_id);
+    return `<tr><td>${m ? chip(m.tipo) : '—'}</td>
+      <td><select class="inp" data-s="mat" data-i="${i}" data-k="materia_prima_id" ${dis()}><option value="">Selecione o material…</option>${opcoesMat(l.materia_prima_id)}</select></td>
+      <td>${h(m?.unidade || '—')}</td>
+      <td><input class="inp n" type="number" min="0" step="any" data-s="mat" data-i="${i}" data-k="consumo" value="${h(l.consumo)}" ${dis()}></td>
+      <td class="n">${m ? moeda(m.valor) : '—'}</td><td>${h(m?.fornecedores?.nome || m?.fornecedor || '')}</td>
+      <td class="n forte" data-mi="${i}"></td>
+      <td><input class="inp" data-s="mat" data-i="${i}" data-k="obs" value="${h(l.obs)}" ${dis()}></td><td>${rmBtn('mat', i)}</td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="vazio">Nenhum material. Use “+ Adicionar linha”.</td></tr>';
+}
+function desenharRot() {
+  document.getElementById('tb-rot').innerHTML = st.rot.map((r, i) => `<tr>
+    <td class="fs-seq"><b>${i + 1}</b>${st.pode ? `<button class="mv" data-mv="${i}:-1" title="Subir">▲</button><button class="mv" data-mv="${i}:1" title="Descer">▼</button>` : ''}</td>
+    <td><input class="inp" list="lista-proc" data-s="rot" data-i="${i}" data-k="nome" value="${h(r.nome)}" placeholder="escolha ou digite a operação" ${dis()}></td>
+    <td><input class="inp n" type="number" min="0" step="any" data-s="rot" data-i="${i}" data-k="tempo" value="${h(r.tempo)}" ${dis()}></td>
+    <td class="n" data-ri="${i}"></td><td class="n" data-rc="${i}"></td><td>${rmBtn('rot', i)}</td></tr>`).join('')
+    || '<tr><td colspan="6" class="vazio">Nenhum processo. Use “+ Adicionar processo”.</td></tr>';
+}
+
+// Custos ao vivo (mesma conta da view v_custo_produto)
+function totais() {
+  const cm = st.cm;
+  let mp = 0;
+  st.mat.forEach((l, i) => { const m = st.mpPorId.get(l.materia_prima_id), c = m ? (Number(l.consumo) || 0) * Number(m.valor) : 0; mp += c; const td = document.querySelector(`[data-mi="${i}"]`); if (td) td.textContent = m ? moeda(c) : '—'; });
+  let seg = 0; st.rot.forEach(r => { seg += Number(r.tempo) || 0; });
+  st.rot.forEach((r, i) => { const s = Number(r.tempo) || 0, a = document.querySelector(`[data-ri="${i}"]`), b = document.querySelector(`[data-rc="${i}"]`);
+    if (a) a.textContent = s ? `${num(s / 60, 2)} · ${seg ? num(s / seg * 100, 0) : 0}%` : '—'; if (b) b.textContent = s && cm ? moeda(s / 60 * cm, 4) : '—'; });
+  let cMp = 0, cSeg = 0, cFac = 0;
+  st.comp.forEach((c, i) => { const x = st.porId.get(c.componente_id), q = Number(c.qtd) || 0, td = document.querySelector(`[data-ci="${i}"]`);
+    if (x && c.ativo) { cMp += q * Number(x.custo_mp || 0); cSeg += q * Number(x.tempo_seg || 0); cFac += q * Number(x.valor_faccao || 0); }
+    if (td) td.textContent = x ? moeda(q * Number(x.custo_interno || 0)) : '—'; });
+  const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+  set('tot-mat', moeda(mp)); set('tot-seg', `${num(seg)} s`); set('tot-min', `${num(seg / 60, 2)} min`); set('tot-mo', cm ? moeda(seg / 60 * cm) : '—');
+  const mpT = mp + cMp, segT = seg + cSeg, costura = Math.round(segT / 60 * cm * 100) / 100, interno = mpT + costura;
+  const vf = st.prod.valor_faccao === '' || st.prod.valor_faccao == null ? null : Number(st.prod.valor_faccao);
+  const fac = vf != null ? mpT + vf : (cFac > 0 ? mpT + cFac : null);
+  document.getElementById('fs-kpis').innerHTML = `
+    <div class="kpi"><div class="rot">Matéria-prima</div><div class="val">${moeda(mpT)}</div><div class="peq muted">${cMp ? `própria ${moeda(mp)} + componentes ${moeda(cMp)}` : `${st.mat.length} ite${st.mat.length === 1 ? 'm' : 'ns'}`}</div></div>
+    <div class="kpi"><div class="rot">Tempo por peça</div><div class="val">${num(segT / 60, 2)} min</div><div class="peq muted">${num(segT)} s · ${st.rot.length} operações</div></div>
+    <div class="kpi"><div class="rot">Custo interno (MP + costura)</div><div class="val">${moeda(interno)}</div><div class="peq muted">${cm ? `costura ${moeda(costura)} · ${moeda(cm, 4)}/min` : 'defina o custo por minuto'}</div></div>
+    <div class="kpi"><div class="rot">Custo com facção</div><div class="val">${fac != null ? moeda(fac) : '—'}</div><div class="peq muted">${vf != null ? `facção ${moeda(vf)}/pç` : 'informe o valor da facção'}</div></div>`;
+}
+
+function novoMaterial() {
   modal({
-    titulo: 'Ficha de processos', largo: true,
-    corpo: `<p class="muted">Digite o nome da operação (escolha da lista ou crie uma nova) e o tempo padrão em <b>segundos por peça</b>. A ordem das linhas é a sequência.</p>
-      <datalist id="lista-proc">${cad.processos.filter(p => p.ativo).map(p => `<option value="${h(p.nome)}">`).join('')}</datalist>
-      <div class="tabela-wrap"><table><thead><tr><th></th><th>Operação</th><th>Tempo (s)</th><th></th></tr></thead><tbody id="rot">${(roteiro.length ? roteiro : [{}]).map(r => linhaRot(cad, r)).join('')}</tbody></table></div>
-      <button type="button" class="btn peq" id="add" style="margin-top:8px">+ Operação</button> <span class="forte" id="tot" style="margin-left:10px"></span>`,
-    aoAbrir: (m) => {
-      const tb = m.querySelector('#rot');
-      const tot = () => { const s = [...tb.querySelectorAll('[data-c=tempo]')].reduce((a, i) => a + (+i.value || 0), 0); m.querySelector('#tot').textContent = `Total: ${num(s)} s (${num(s / 60, 1)} min)`; };
-      m.addEventListener('input', tot); tot();
-      m.querySelector('#add').onclick = () => tb.insertAdjacentHTML('beforeend', linhaRot(cad));
-      m.addEventListener('click', (e) => {
-        const tr = e.target.closest('tr');
-        if (e.target.matches('[data-rm]') && tb.children.length > 1) { tr.remove(); tot(); }
-        if (e.target.matches('[data-up]') && tr.previousElementSibling) tr.parentNode.insertBefore(tr, tr.previousElementSibling);
-        if (e.target.matches('[data-down]') && tr.nextElementSibling) tr.parentNode.insertBefore(tr.nextElementSibling, tr);
-      });
-    },
-    botoes: [{ texto: 'Cancelar' }, { texto: 'Salvar roteiro', classe: 'pri', acao: async (m) => {
-      const itens = [...m.querySelectorAll('#rot tr')].map(tr => ({ processo: tr.querySelector('[data-c=proc]').value.trim(), tempo_seg: tr.querySelector('[data-c=tempo]').value })).filter(i => i.processo);
-      const nomes = itens.map(i => i.processo.toUpperCase());
-      if (new Set(nomes).size !== nomes.length) { toast('Há operações repetidas.', 'erro'); return false; }
-      const porNome = new Map(cad.processos.map(p => [p.nome.toUpperCase(), p.id]));
-      const r = await chamar(db, 'salvar_roteiro', { p_produto_id: produtoId, p_itens: itens.map(i => ({ processo_id: porNome.get(i.processo.toUpperCase()) || null, processo: i.processo, tempo_seg: i.tempo_seg === '' ? 0 : +i.tempo_seg })) });
-      if (!r) return false;
-      limparCache(); toast('Processos salvos.', 'ok'); depois();
+    titulo: 'Cadastrar matéria-prima',
+    corpo: `<form id="fmat" class="grade g2">
+      <label class="campo">Material *<input name="nome" required></label>
+      <label class="campo">Tipo<select name="tipo">${['TECIDO', 'AVIAMENTO', 'ACESSÓRIO', 'ESTAMPA', 'EMBALAGEM', 'OUTRO'].map(t => `<option>${t}</option>`).join('')}</select></label>
+      <label class="campo">Unidade *<select name="unidade">${['KG', 'METRO', 'UNIDADE', 'ROLO', 'PACOTE', 'CONE'].map(t => `<option>${t}</option>`).join('')}</select></label>
+      <label class="campo">Valor unitário (R$)<input name="valor" type="number" step="any" min="0"></label>
+      <label class="campo">Fornecedor<select name="fornecedor_id"><option value="">—</option>${st.forn.filter(f => f.ativo).map(f => `<option value="${f.id}">${h(f.nome)}</option>`).join('')}</select></label>
+      <label class="campo">Rendimento<input name="rendimento" type="number" step="any"></label>
+      <label class="campo">Largura (m)<input name="largura" type="number" step="any"></label>
+      <label class="campo">Gramatura (g/m²)<input name="gramatura" type="number" step="any"></label></form>
+      <p class="muted peq">O material entra no cadastro e já é adicionado como nova linha desta ficha.</p>`,
+    botoes: [{ texto: 'Cancelar' }, { texto: 'Salvar e adicionar', classe: 'pri', acao: async (m) => {
+      const f = m.querySelector('#fmat'); if (!f.reportValidity()) return false;
+      const d = {}; new FormData(f).forEach((v, k) => { d[k] = String(v).trim() === '' ? null : String(v).trim(); });
+      d.nome = d.nome.toUpperCase(); ['valor', 'rendimento', 'largura', 'gramatura', 'fornecedor_id'].forEach(k => { if (d[k] != null) d[k] = Number(d[k]); });
+      d.valor = d.valor ?? 0;
+      const { data, error } = await db.from('materias_primas').insert(d).select('*, fornecedores(nome)').single();
+      if (error) { toast(msgErro(error), 'erro'); return false; }
+      st.mps.push(data); st.mpPorId.set(data.id, data);
+      st.mat.push({ id: null, materia_prima_id: data.id, consumo: '', obs: '' }); sujo('mat'); desenharMat(); totais();
+      toast('Material cadastrado e adicionado. Informe o consumo.', 'ok');
+      setTimeout(() => { const l = document.querySelectorAll('#tb-mat tr'); l[l.length - 1]?.querySelector('[data-k=consumo]')?.focus(); }, 50);
     } }]
   });
+}
+
+// Grava só as seções alteradas, na ordem do app de Engenharia
+async function salvarTudo(el) {
+  if (st.salvando || !st.sujo.size) return;
+  // validações antes de gravar qualquer coisa
+  if (st.sujo.has('prod') && !String(st.prod.nome || '').trim()) return toast('Informe o nome do produto.', 'erro');
+  if (st.sujo.has('mat')) {
+    const ls = st.mat.filter(l => l.materia_prima_id);
+    if (ls.some(l => !(Number(l.consumo) > 0))) return toast('Materiais: informe um consumo maior que zero em todas as linhas.', 'erro');
+    const ids = ls.map(l => l.materia_prima_id); if (new Set(ids).size !== ids.length) return toast('Materiais: o mesmo material aparece em duas linhas — some o consumo numa só.', 'erro');
+  }
+  if (st.sujo.has('comp')) {
+    const ids = st.comp.filter(c => c.componente_id).map(c => c.componente_id);
+    if (new Set(ids).size !== ids.length) return toast('Composição: componente repetido.', 'erro');
+    if (st.comp.some(c => c.componente_id && !(Number(c.qtd) > 0))) return toast('Composição: quantidade deve ser maior que zero.', 'erro');
+  }
+  if (st.sujo.has('rot')) {
+    const ns = st.rot.filter(r => r.nome.trim()).map(r => r.nome.trim().toUpperCase());
+    if (new Set(ns).size !== ns.length) return toast('Processos: operação repetida.', 'erro');
+  }
+  st.salvando = true; pintarSujo();
+  const bt = document.getElementById('fs-salvar'); bt.textContent = 'Salvando…';
+  const ok = [], falha = (sec, e) => { throw new Error(`${SECOES[sec]}: ${msgErro(e)}`); };
+  try {
+    if (st.sujo.has('prod')) {
+      const d = { nome: st.prod.nome.trim().toUpperCase().replace(/\s+/g, ' '), preco: st.prod.preco === '' || st.prod.preco == null ? null : Number(st.prod.preco),
+        valor_faccao: st.prod.valor_faccao === '' || st.prod.valor_faccao == null ? null : Number(st.prod.valor_faccao), estamparia_apos: !!st.prod.estamparia_apos, obs: st.prod.obs || null };
+      const { error } = await db.from('produtos').update(d).eq('id', produtoId); if (error) falha('prod', error);
+      ok.push('prod'); limparCache();
+    }
+    if (st.sujo.has('ficha')) {
+      const d = { produto_id: produtoId, atualizado_em: new Date().toISOString() };
+      Object.entries(st.ficha).forEach(([k, v]) => { d[k] = String(v || '').trim() || null; });
+      const { error } = await db.from('fichas_produto').upsert(d); if (error) falha('ficha', error);
+      ok.push('ficha');
+    }
+    // listas: regrava a seção inteira (apaga e insere de novo) — repetir o salvamento nunca duplica
+    const regravar = async (sec, tabela, linhas) => {
+      const { error: e1 } = await db.from(tabela).delete().eq('produto_id', produtoId); if (e1) falha(sec, e1);
+      if (linhas.length) { const { error: e2 } = await db.from(tabela).insert(linhas); if (e2) falha(sec, e2); }
+      ok.push(sec);
+    };
+    if (st.sujo.has('med')) await regravar('med', 'ficha_medidas', st.med.filter(m => m.descricao.trim()).map((m, i) => {
+      const v = {}; st.tams.forEach(t => { if (String(m.v[t] ?? '').trim()) v[t] = String(m.v[t]).trim(); });
+      return { produto_id: produtoId, descricao: m.descricao.trim().toUpperCase(), medidas: v, ordem: i + 1 };
+    }));
+    if (st.sujo.has('comp')) await regravar('comp', 'composicao', st.comp.filter(c => c.componente_id).map(c => ({ produto_id: produtoId, componente_id: c.componente_id, qtd: Number(c.qtd), ativo: !!c.ativo })));
+    if (st.sujo.has('mat')) await regravar('mat', 'ficha_tecnica', st.mat.filter(l => l.materia_prima_id).map(l => ({ produto_id: produtoId, materia_prima_id: l.materia_prima_id, consumo: Number(l.consumo), obs: l.obs || null })));
+    if (st.sujo.has('rot')) {
+      const cad = await cadastros(db), porNome = new Map(cad.processos.map(p => [p.nome.toUpperCase(), p.id]));
+      const itens = st.rot.filter(r => r.nome.trim()).map(r => ({ processo_id: porNome.get(r.nome.trim().toUpperCase()) || null, processo: r.nome.trim(), tempo_seg: Number(r.tempo) || 0 }));
+      const { error } = await db.rpc('salvar_roteiro', { p_produto_id: produtoId, p_itens: itens }); if (error) falha('rot', error);
+      ok.push('rot'); limparCache();
+    }
+    st.sujo.clear(); st.salvando = false;
+    toast('Ficha salva.', 'ok');
+    render(el);
+  } catch (e) {
+    ok.forEach(s => st.sujo.delete(s)); st.salvando = false;
+    toast(`Não foi possível salvar — ${e.message}${ok.length ? ` (já salvo: ${ok.map(s => SECOES[s]).join(', ')})` : ''}`, 'erro');
+    bt.innerHTML = '💾 Salvar tudo'; pintarSujo();
+  }
 }
 
 const BUCKET = 'mali-produtos';

@@ -22,7 +22,7 @@ const D = {
     { id: 3, produto_id: 1, materia_prima_id: 3, consumo: 1, materias_primas: { nome: 'TRANSFER', unidade: 'UNIDADE', valor: 0.6, tipo: 'ESTAMPA' } },
   ],
   ficha_medidas: [{ id: 1, produto_id: 1, descricao: 'CAVA DOBRADA', medidas: { P: '22', M: '23', G: '24', GG: '25' }, ordem: 1 }, { id: 2, produto_id: 1, descricao: 'BASE', medidas: { P: '32', M: '34', G: '36', GG: '38' }, ordem: 2 }],
-  materias_primas: [{ id: 1, nome: 'BLACKOUT', tipo: 'TECIDO', unidade: 'KG', valor: 39.9, ativo: true }],
+  materias_primas: [{ id: 1, nome: 'BLACKOUT', tipo: 'TECIDO', unidade: 'KG', valor: 39.9, ativo: true, fornecedores: { nome: 'Fornecedor 1' } }, { id: 2, nome: 'ELÁSTICO /20', tipo: 'AVIAMENTO', unidade: 'METRO', valor: 0.17, ativo: true }, { id: 3, nome: 'TRANSFER', tipo: 'ESTAMPA', unidade: 'UNIDADE', valor: 0.6, ativo: true }, { id: 4, nome: 'SUPLEX', tipo: 'TECIDO', unidade: 'KG', valor: 50, ativo: true }],
   composicao: [{ id: 1, produto_id: 3, componente_id: 1, qtd: 1, ativo: true }, { id: 2, produto_id: 3, componente_id: 2, qtd: 1, ativo: true }],
   tipos_produto: [{ prefixo: 'TP', nome: 'Top', ordem: 1 }],
   fornecedores: [{ id: 1, nome: 'Fornecedor 1', ativo: true }],
@@ -36,14 +36,14 @@ D.v_custo_produto = [
 function q(t) {
   let rows = (D[t] || []).slice();
   const o = { select() { return o; }, order() { return o; }, eq(k, v) { rows = rows.filter(r => String(r[k]) === String(v)); return o; }, in() { return o; }, is() { return o; }, limit() { return o; },
-    insert() { return o; }, update() { return o; }, upsert() { return o; }, delete() { return o; },
+    insert() { return o; }, update() { return o; }, upsert() { return o; }, delete() { return o; }, single() { return o; },
     then(res) { return Promise.resolve({ data: rows, error: null }).then(res); } };
   return o;
 }
 export function createClient() {
   return {
     auth: { getSession: async () => ({ data: { session: { user: { email: 'adm@mali' } } } }), onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; }, signOut: async () => ({}) },
-    rpc: async (fn) => ({ data: fn === 'status_sistema' ? { usuario: { nome: 'Gutemberg Admin', ativo: true, perfis: ['admin'] } } : fn === 'proximos_codigos' ? { producao: { TP: 'TP010' }, estoque: '064' } : fn === 'painel' ? {} : null, error: null }),
+    rpc: async (fn, a) => { window.__rpc = (window.__rpc || []).concat([[fn, a]]); return ({ data: fn === 'status_sistema' ? { usuario: { nome: 'Gutemberg Admin', ativo: true, perfis: ['admin'] } } : fn === 'proximos_codigos' ? { producao: { TP: 'TP010' }, estoque: '064' } : fn === 'painel' ? {} : null, error: null }); },
     from: q,
     storage: { from: () => ({ upload: async () => ({}), getPublicUrl: () => ({ data: { publicUrl: '' } }), remove: async () => ({}) }) },
   };
