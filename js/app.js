@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202611121900'; // atualizar a cada publicação
+const VERSAO = '202611261600'; // atualizar a cada publicação
 import { h, toast } from './util.js';
 
 export const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -35,7 +35,7 @@ const ROTAS = [
   { hash: '#/expedicao', nome: 'Expedição', ico: '🚚', modulo: 'expedicao' },
   { grupo: 'Gestão' },
   { hash: '#/fechamento', nome: 'Fechamento Facção', ico: '💰', modulo: 'fechamento' },
-  { hash: '#/ficha', nome: 'Ficha Técnica', ico: '📐', modulo: 'ficha' },
+  { hash: '#/ficha', nome: 'Engenharia de Produto', ico: '📐', modulo: 'ficha' },
   { hash: '#/cadastros', nome: 'Cadastros', ico: '🗂️', modulo: 'cadastros' },
   { hash: '#/usuarios', nome: 'Usuários', ico: '👥', modulo: 'usuarios', perfil: 'admin' },
 ];
@@ -50,23 +50,33 @@ function montarLayout() {
   const app = document.getElementById('app');
   const itens = ROTAS.filter(r => !r.perfil || tem(r.perfil)).map(r => r.grupo
     ? `<div class="grupo">${h(r.grupo)}</div>`
-    : `<a href="${r.hash}" data-hash="${r.hash}"><span class="ico">${r.ico}</span>${h(r.nome)}</a>`).join('');
+    : `<a href="${r.hash}" data-hash="${r.hash}" title="${h(r.nome)}"><span class="ico">${r.ico}</span><span class="rot">${h(r.nome)}</span></a>`).join('');
+  const iniciais = (ctx.nome || '?').split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase();
   app.innerHTML = `
     <div class="topo-mobile"><button id="abre-menu" aria-label="Abrir menu">☰</button><span class="t">${h(EMPRESA)}</span></div>
     <div class="layout">
       <aside class="lateral" id="lateral">
-        <div class="marca">${h(EMPRESA)}<small>Gestão de Produção</small></div>
+        <div class="marca"><span class="logo">${h(EMPRESA.slice(0, 1))}</span><span class="marca-txt">${h(EMPRESA)}<small>Gestão de Produção</small></span>
+          <button class="recolher" id="recolher" type="button" title="Recolher menu">‹</button></div>
         <nav class="menu">${itens}</nav>
         <div class="usuario-box">
-          <div class="nome">${h(ctx.nome)}</div>
-          <div class="muted peq">${h(ctx.perfis.join(', '))}</div>
-          <button class="btn peq" id="sair">Sair</button>
+          <span class="avatar" title="${h(ctx.nome)}">${h(iniciais)}</span>
+          <div class="usuario-txt"><div class="nome">${h(ctx.nome)}</div><div class="perfis">${h(ctx.perfis.join(', '))}</div></div>
+          <button class="sair" id="sair" title="Sair">⏻</button>
         </div>
       </aside>
       <main class="conteudo" id="conteudo"></main>
     </div>`;
   document.getElementById('sair').onclick = async () => { await db.auth.signOut(); location.hash = ''; location.reload(); };
   const lateral = document.getElementById('lateral');
+  const recolher = (v) => {
+    document.body.classList.toggle('menu-recolhido', v);
+    const b = document.getElementById('recolher'); b.textContent = v ? '›' : '‹'; b.title = v ? 'Expandir menu' : 'Recolher menu';
+    try { localStorage.setItem('mali-menu-recolhido', v ? '1' : '0'); } catch (e) { /* sem armazenamento */ }
+  };
+  let recolhido = false; try { recolhido = localStorage.getItem('mali-menu-recolhido') === '1'; } catch (e) { /* sem armazenamento */ }
+  recolher(recolhido);
+  document.getElementById('recolher').onclick = () => recolher(!document.body.classList.contains('menu-recolhido'));
   document.getElementById('abre-menu').onclick = () => {
     lateral.classList.add('aberta');
     const f = document.createElement('div'); f.className = 'fundo-menu';

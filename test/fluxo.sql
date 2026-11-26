@@ -72,3 +72,19 @@ select saldo from mali.v_estoque;
 -- segurança: helper interno não pode ser chamado
 \set ON_ERROR_STOP 0
 select mali._encaminhar('ESTOQUE', :'s1', 'X', gen_random_uuid(), null, 100);
+\set ON_ERROR_STOP 1
+-- engenharia de produto
+select mali.proximos_codigos();
+select mali.criar_produto('{"nome":"short  teste","prefixo":"SH","valor_faccao":"2.5"}');
+select mali.criar_produto('{"nome":"top teste","prefixo":"TP"}');
+select mali.criar_produto('{"nome":"conj teste","prefixo":"CJ"}') as cj \gset
+insert into mali.fornecedores(nome, cnpj) values ('Fornecedor 1','123');
+insert into mali.materias_primas(nome, unidade, tipo, valor, fornecedor_id) values ('SUPLEX','KG','TECIDO',50,1);
+insert into mali.ficha_tecnica(produto_id, materia_prima_id, consumo) select id, 1, 0.2 from mali.produtos where nome='SHORT TESTE';
+insert into mali.ficha_tecnica(produto_id, materia_prima_id, consumo) select id, 1, 0.1 from mali.produtos where nome='TOP TESTE';
+select mali.salvar_roteiro((select id from mali.produtos where nome='SHORT TESTE'), '[{"processo":"FECHAR LATERAL","tempo_seg":60},{"processo":"EMBALAR","tempo_seg":60}]');
+insert into mali.composicao(produto_id, componente_id, qtd) select (:'cj'::jsonb->>'id')::bigint, id, 1 from mali.produtos where nome in ('SHORT TESTE','TOP TESTE');
+select mali.salvar_custo_minuto('{"modo":"calculo","folha":20000,"fixos":4000,"pessoas":7,"horas_dia":8.8,"dias_mes":22,"eficiencia":75}');
+select produto, codigo, codigo_estoque, custo_mp_proprio, custo_mp, tempo_seg, componentes, custo_minuto, custo_costura, custo_interno, custo_faccao from mali.v_custo_produto order by produto_id;
+\set ON_ERROR_STOP 0
+select mali.criar_produto('{"nome":"short teste","prefixo":"SH"}');
