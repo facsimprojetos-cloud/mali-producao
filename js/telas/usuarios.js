@@ -1,4 +1,4 @@
-import { db, ctx } from '../app.js';
+import { db, ctx, emailParaLogin } from '../app.js';
 import { h, dataHora, chip, modal, ler, toast, msgErro, chamar } from '../util.js';
 
 const PERFIS = [
@@ -18,9 +18,9 @@ export async function render(el) {
       <button class="btn acento" id="novo-usuario">+ Novo usuário</button></div>
     ${pendentes.length ? `<div class="card"><h2>Aguardando liberação</h2>
       <div class="tabela-wrap"><table><thead><tr><th>E-mail</th><th>Criada em</th><th></th></tr></thead>
-      <tbody>${pendentes.map(p => `<tr><td>${h(p.email)}</td><td>${dataHora(p.criado_em)}</td><td><button class="btn pri peq" data-lib="${p.id}">Liberar</button> <button class="btn peq" data-rec="${p.id}">Remover</button></td></tr>`).join('')}</tbody></table></div></div>` : ''}
-    <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfis</th><th>Status</th><th></th></tr></thead>
-      <tbody>${usuarios.map(u => `<tr><td class="forte">${h(u.nome)}</td><td>${h(u.email || '')}</td><td>${u.perfis.map(p => chip(p, p === 'admin' ? 'acento' : 'info')).join(' ')}</td>
+      <tbody>${pendentes.map(p => `<tr><td>${h(emailParaLogin(p.email))}</td><td>${dataHora(p.criado_em)}</td><td><button class="btn pri peq" data-lib="${p.id}">Liberar</button> <button class="btn peq" data-rec="${p.id}">Remover</button></td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfis</th><th>Status</th><th></th></tr></thead>
+      <tbody>${usuarios.map(u => `<tr><td class="forte">${h(u.nome)}</td><td>${h(emailParaLogin(u.email))}</td><td>${u.perfis.map(p => chip(p, p === 'admin' ? 'acento' : 'info')).join(' ')}</td>
         <td>${u.ativo ? chip('Ativo', 'ok') : chip('Inativo', 'erro')}</td><td><button class="btn peq" data-ed="${u.id}">Editar</button> <button class="btn peq" data-senha="${u.id}">Trocar senha</button></td></tr>`).join('')}</tbody></table></div>`;
   el.querySelectorAll('[data-lib]').forEach(b => b.onclick = () => form(null, pendentes.find(p => p.id === b.dataset.lib), () => render(el)));
   el.querySelectorAll('[data-rec]').forEach(b => b.onclick = async () => {
@@ -50,8 +50,8 @@ function formNovo(depois) {
     titulo: 'Novo usuário',
     corpo: `<form id="fn" class="grade">
       <label class="campo">Nome<input name="nome" required></label>
-      <label class="campo">E-mail (login)<input name="email" type="email" required autocomplete="off"></label>
-      <label class="campo">Senha inicial<input name="senha" type="text" minlength="6" required autocomplete="new-password"><small>Mínimo 6 caracteres. Passe para a pessoa; ela entra direto, sem confirmar e-mail.</small></label>
+      <label class="campo">Login<input name="email" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ex.: corte, faccao, expedicao"><small>Pode ser só um nome de usuário (sem e-mail) ou um e-mail.</small></label>
+      <label class="campo">Senha inicial<input name="senha" type="text" minlength="6" required autocomplete="new-password"><small>Mínimo 6 caracteres. A pessoa entra com o login e esta senha.</small></label>
       <div><b>Perfis</b>${PERFIS.map(([k, r]) => `<label style="display:block;margin:6px 0"><input type="checkbox" name="perfil" value="${k}"> ${r}</label>`).join('')}</div>
     </form>`,
     botoes: [{ texto: 'Cancelar' }, {
@@ -60,7 +60,7 @@ function formNovo(depois) {
         const r = await funcaoUsuarios({ acao: 'criar', nome: f.nome.value.trim(), email: f.email.value.trim(), senha: f.senha.value,
           perfis: [...f.querySelectorAll('[name=perfil]:checked')].map(i => i.value) });
         if (!r) return false;
-        toast(r.aviso || 'Usuário criado. Ele já pode entrar com o e-mail e a senha.', 'ok'); depois();
+        toast(r.aviso || `Usuário criado. Login: ${emailParaLogin(r.email)}`, 'ok'); depois();
       }
     }]
   });
@@ -83,7 +83,7 @@ function formSenha(u) {
 function form(u, pend, depois) {
   const perfis = u?.perfis || [];
   modal({
-    titulo: u ? `Editar ${u.nome}` : `Liberar ${pend.email}`,
+    titulo: u ? `Editar ${u.nome}` : `Liberar ${emailParaLogin(pend.email)}`,
     corpo: `<form id="fu" class="grade">
       <label class="campo">Nome<input name="nome" value="${h(u?.nome || '')}" required></label>
       <div><b>Perfis</b>${PERFIS.map(([k, r]) => `<label style="display:block;margin:6px 0"><input type="checkbox" name="perfil" value="${k}" ${perfis.includes(k) ? 'checked' : ''}> ${r}</label>`).join('')}</div>

@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202612031510'; // atualizar a cada publicação
+const VERSAO = '202612031520'; // atualizar a cada publicação
 import { h, toast } from './util.js';
 
 export const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -117,7 +117,7 @@ function telaLogin(msg = '', tipo = 'erro') {
       <div class="sub">Gestão de Produção</div>
       ${msg ? `<div class="${tipo}-box">${h(msg)}</div>` : ''}
       <form id="f-login" class="grade">
-        <label class="campo">E-mail<input type="email" name="email" required autocomplete="username"></label>
+        <label class="campo">Usuário ou e-mail<input type="text" name="email" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="ex.: corte"></label>
         <label class="campo">Senha<input type="password" name="senha" required minlength="6" autocomplete="current-password"></label>
         <button class="btn pri" type="submit">Entrar</button>
         <button class="btn" type="button" id="criar">Criar conta</button>
@@ -128,7 +128,7 @@ function telaLogin(msg = '', tipo = 'erro') {
   f.onsubmit = async (ev) => {
     ev.preventDefault();
     const { email, senha } = Object.fromEntries(new FormData(f));
-    const { error } = await db.auth.signInWithPassword({ email, password: senha });
+    const { error } = await db.auth.signInWithPassword({ email: loginParaEmail(email), password: senha });
     if (error) telaLogin(traduzErroAuth(error.message));
   };
   document.getElementById('criar').onclick = async () => {
@@ -153,6 +153,11 @@ function traduzErroAuth(m) {
   if (/Password should be/i.test(m)) return 'A senha precisa ter pelo menos 6 caracteres.';
   return m;
 }
+
+// Login por setor (sem e-mail): "corte" vira "corte@mali.app" no Auth
+export const DOMINIO_LOGIN = 'mali.app';
+export const loginParaEmail = (v) => { const t = String(v || '').trim().toLowerCase(); return t.includes('@') ? t : `${t}@${DOMINIO_LOGIN}`; };
+export const emailParaLogin = (e) => String(e || '').replace(new RegExp(`@${DOMINIO_LOGIN.replace('.', '\\.')}$`, 'i'), '');
 
 function telaSemAcesso(status, email) {
   const app = document.getElementById('app');

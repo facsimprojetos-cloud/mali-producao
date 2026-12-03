@@ -29,9 +29,13 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
     const acao = String(body.acao ?? "");
-    const email = String(body.email ?? "").trim().toLowerCase();
+    // Login por setor (sem e-mail): "corte" vira "corte@mali.app" no Auth
+    const login = String(body.email ?? "").trim().toLowerCase();
+    if (!login.includes("@") && !/^[a-z0-9][a-z0-9._-]{1,39}$/.test(login))
+      return json({ error: "Login inválido: use letras, números, ponto, traço ou _ (sem espaço nem acento)." }, 400);
+    const email = login.includes("@") ? login : `${login}@mali.app`;
     const senha = String(body.senha ?? "");
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Informe um e-mail válido." }, 400);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Informe um login ou e-mail válido." }, 400);
     if (senha && senha.length < 6) return json({ error: "A senha precisa ter pelo menos 6 caracteres." }, 400);
 
     if (acao === "criar") {
@@ -55,13 +59,13 @@ Deno.serve(async (req) => {
       const { error: sErr } = await caller.rpc("salvar_usuario", { p_id: id, p_nome: nome, p_perfis: perfis, p_ativo: true });
       if (sErr) return json({ error: sErr.message }, 400);
       await admin.from("pedidos_acesso").delete().eq("id", id);
-      return json({ ok: true, novo, aviso: novo ? null : "Este e-mail já tinha conta em outro app: o acesso à MALI foi liberado e a senha dele foi mantida." });
+      return json({ ok: true, novo, email, aviso: novo ? null : "Este login já tinha conta em outro app: o acesso à MALI foi liberado e a senha dele foi mantida." });
     }
 
     if (acao === "senha") {
       if (!senha) return json({ error: "Informe a nova senha." }, 400);
       const { data: alvo } = await admin.from("usuarios").select("id").eq("email", email).maybeSingle();
-      if (!alvo) return json({ error: "Este e-mail não é usuário da MALI." }, 404);
+      if (!alvo) return json({ error: "Este login não é usuário da MALI." }, 404);
       const { error: uErr } = await admin.auth.admin.updateUserById(alvo.id, { password: senha });
       if (uErr) return json({ error: uErr.message }, 400);
       return json({ ok: true });
