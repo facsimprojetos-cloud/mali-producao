@@ -14,14 +14,20 @@ export async function render(el) {
     chamar(db, 'contas_pendentes', {}).then(r => r || []),
   ]);
   el.innerHTML = `
-    <div class="cab"><div><h1>Usuários</h1><p>Quem cria conta na tela de login aparece em "Aguardando liberação". Sem perfil, a pessoa só consulta.</p></div></div>
+    <div class="cab"><div><h1>Usuários</h1><p>Quem cria conta (ou entra) pelo app da MALI aparece em "Aguardando liberação". Sem perfil, a pessoa só consulta.</p></div></div>
     ${pendentes.length ? `<div class="card"><h2>Aguardando liberação</h2>
       <div class="tabela-wrap"><table><thead><tr><th>E-mail</th><th>Criada em</th><th></th></tr></thead>
-      <tbody>${pendentes.map(p => `<tr><td>${h(p.email)}</td><td>${dataHora(p.criado_em)}</td><td><button class="btn pri peq" data-lib="${p.id}">Liberar</button></td></tr>`).join('')}</tbody></table></div></div>` : ''}
+      <tbody>${pendentes.map(p => `<tr><td>${h(p.email)}</td><td>${dataHora(p.criado_em)}</td><td><button class="btn pri peq" data-lib="${p.id}">Liberar</button> <button class="btn peq" data-rec="${p.id}">Remover</button></td></tr>`).join('')}</tbody></table></div></div>` : ''}
     <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfis</th><th>Status</th><th></th></tr></thead>
       <tbody>${usuarios.map(u => `<tr><td class="forte">${h(u.nome)}</td><td>${h(u.email || '')}</td><td>${u.perfis.map(p => chip(p, p === 'admin' ? 'acento' : 'info')).join(' ')}</td>
         <td>${u.ativo ? chip('Ativo', 'ok') : chip('Inativo', 'erro')}</td><td><button class="btn peq" data-ed="${u.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>`;
   el.querySelectorAll('[data-lib]').forEach(b => b.onclick = () => form(null, pendentes.find(p => p.id === b.dataset.lib), () => render(el)));
+  el.querySelectorAll('[data-rec]').forEach(b => b.onclick = async () => {
+    if (!confirm('Remover este pedido de acesso? A pessoa não terá acesso à MALI.')) return;
+    const { error } = await db.rpc('recusar_acesso', { p_id: b.dataset.rec });
+    if (error) return toast(msgErro(error), 'erro');
+    render(el);
+  });
   el.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => form(usuarios.find(u => u.id === b.dataset.ed), null, () => render(el)));
 }
 

@@ -172,6 +172,8 @@ function telaSemAcesso(status, email) {
       <button class="btn" id="sair2" style="margin-top:10px;width:100%">Sair</button>
     </div></div>`;
   document.getElementById('sair2').onclick = async () => { await db.auth.signOut(); location.reload(); };
+  // registra o pedido de acesso para aparecer em Usuários → Aguardando liberação
+  if (!semAdmin && !status.usuario) db.rpc('solicitar_acesso').then(() => {}, () => {});
   const fb = document.getElementById('f-boot');
   if (fb) fb.onsubmit = async (ev) => {
     ev.preventDefault();
