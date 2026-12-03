@@ -1,7 +1,7 @@
 import { db } from './app.js';
 import { h, num, data, ler, imprimirHtml } from './util.js';
 
-// Folha de envio para a facção ("1ª VIA - FACÇÃO"), no modelo do painel antigo:
+// Folha de envio para a facção em 2 vias ("1ª VIA - FACÇÃO" e "2ª VIA - MALI"), no modelo do painel antigo:
 // cabeçalho (facção, lote cupom, produto, datas, qtd) + grade cor × tamanho + aviamentos.
 // Uma folha por lote/produto da remessa.
 export async function imprimirRomaneio(remessaId) {
@@ -21,7 +21,7 @@ export async function imprimirRomaneio(remessaId) {
   if (rem.fio != null) av.push(['FIO', rem.fio]);
   const vAv = (v) => (v == null || +v === 0) ? '-' : num(v, Number.isInteger(+v) ? 0 : 2);
 
-  const folha = (b) => {
+  const folha = (b, via) => {
     const tams = [...new Map(b.itens.map(e => [e.tamanho, e.tamanho_ordem ?? 0])).entries()].sort((a, c) => a[1] - c[1]).map(x => x[0]);
     const cores = [...new Set(b.itens.map(e => e.cor))];
     const q = (cor, t) => b.itens.filter(e => e.cor === cor && e.tamanho === t).reduce((a, e) => a + e.qtd, 0);
@@ -32,7 +32,7 @@ export async function imprimirRomaneio(remessaId) {
     return `<div class="rf">
       <div class="rf-topo">
         <div class="rf-logo">MALI <span>▷</span></div>
-        <div class="rf-tit">1ª VIA - FACÇÃO</div>
+        <div class="rf-tit">${via}</div>
         <div class="rf-qtd"><small>QTD</small><b>${num(total)}</b></div>
       </div>
       <table class="rf-cab"><thead><tr><th>Facção</th><th>LOTE CUPOM</th><th>PRODUTO</th><th>Data de Envio</th><th>Previsão</th><th>QTD</th></tr></thead>
@@ -47,5 +47,5 @@ export async function imprimirRomaneio(remessaId) {
     </div>`;
   };
 
-  imprimirHtml(`<div class="romaneio-facc">${[...blocos.values()].map(folha).join('')}</div>`);
+  imprimirHtml(`<div class="romaneio-facc">${[...blocos.values()].map(b => `<div class="rf-par">${folha(b, '1ª VIA - FACÇÃO')}<div class="rf-corte">✂ - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>${folha(b, '2ª VIA - MALI')}</div>`).join('')}</div>`);
 }
