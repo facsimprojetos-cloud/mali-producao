@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202612031635'; // atualizar a cada publicação
+const VERSAO = '202612031645'; // atualizar a cada publicação
 import { h, toast } from './util.js';
 
 export const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -19,26 +19,35 @@ export function tem(perfil) {
 const ROTAS = [
   { grupo: 'Início' },
   { hash: '#/painel', nome: 'Painel', ico: '📊', modulo: 'painel' },
-  { hash: '#/pedidos', nome: 'Pedidos', ico: '🧾', modulo: 'pedidos' },
+  { hash: '#/pedidos', nome: 'Pedidos', ico: '🧾', modulo: 'pedidos', perfis: ['comercial'] },
   { grupo: 'Corte e distribuição' },
-  { hash: '#/corte', nome: '1 - Corte', ico: '✂️', modulo: 'corte' },
-  { hash: '#/lotes', nome: '2 - Lotes / Envio', ico: '📦', modulo: 'lotes' },
-  { hash: '#/faccao', nome: '3 - Gestão de Facção', ico: '🧵', modulo: 'faccao' },
-  { hash: '#/consertos', nome: 'Consertos', ico: '🛠️', modulo: 'consertos' },
+  { hash: '#/corte', nome: '1 - Corte', ico: '✂️', modulo: 'corte', perfis: ['corte'] },
+  { hash: '#/lotes', nome: '2 - Lotes / Envio', ico: '📦', modulo: 'lotes', perfis: ['faccao'] },
+  { hash: '#/faccao', nome: '3 - Gestão de Facção', ico: '🧵', modulo: 'faccao', perfis: ['faccao'] },
+  { hash: '#/consertos', nome: 'Consertos', ico: '🛠️', modulo: 'consertos', perfis: ['faccao'] },
   { grupo: 'Produção' },
-  { hash: '#/producao', nome: 'Produção Interna', ico: '⏱️', modulo: 'producao' },
-  { hash: '#/inspecao', nome: 'Inspeção', ico: '🔍', modulo: 'etapas', tipo: 'INSPEÇÃO' },
-  { hash: '#/estamparia', nome: 'Estamparia', ico: '🎨', modulo: 'etapas', tipo: 'ESTAMPARIA' },
-  { hash: '#/finalizacao', nome: 'Revisão e Embalagem', ico: '🪡', modulo: 'etapas', tipo: 'FINALIZAÇÃO' },
+  { hash: '#/producao', nome: 'Produção Interna', ico: '⏱️', modulo: 'producao', perfis: ['producao'] },
+  { hash: '#/inspecao', nome: 'Inspeção', ico: '🔍', modulo: 'etapas', tipo: 'INSPEÇÃO', perfis: ['qualidade'] },
+  { hash: '#/estamparia', nome: 'Estamparia', ico: '🎨', modulo: 'etapas', tipo: 'ESTAMPARIA', perfis: ['estamparia', 'qualidade'] },
+  { hash: '#/finalizacao', nome: 'Revisão e Embalagem', ico: '🪡', modulo: 'etapas', tipo: 'FINALIZAÇÃO', perfis: ['qualidade'] },
   { grupo: 'Estoque e entrega' },
-  { hash: '#/estoque', nome: 'Estoque', ico: '🏬', modulo: 'estoque' },
-  { hash: '#/expedicao', nome: 'Expedição', ico: '🚚', modulo: 'expedicao' },
+  { hash: '#/estoque', nome: 'Estoque', ico: '🏬', modulo: 'estoque', perfis: ['estoque', 'estamparia'] },
+  { hash: '#/expedicao', nome: 'Expedição', ico: '🚚', modulo: 'expedicao', perfis: ['estoque', 'comercial'] },
   { grupo: 'Gestão' },
-  { hash: '#/fechamento', nome: 'Fechamento Facção', ico: '💰', modulo: 'fechamento' },
-  { hash: '#/ficha', nome: 'Engenharia de Produto', ico: '📐', modulo: 'ficha' },
-  { hash: '#/cadastros', nome: 'Cadastros', ico: '🗂️', modulo: 'cadastros' },
-  { hash: '#/usuarios', nome: 'Usuários', ico: '👥', modulo: 'usuarios', perfil: 'admin' },
+  { hash: '#/fechamento', nome: 'Fechamento Facção', ico: '💰', modulo: 'fechamento', perfis: ['financeiro'] },
+  { hash: '#/ficha', nome: 'Engenharia de Produto', ico: '📐', modulo: 'ficha', perfis: ['cadastros'] },
+  { hash: '#/cadastros', nome: 'Cadastros', ico: '🗂️', modulo: 'cadastros', perfis: ['cadastros'] },
+  { hash: '#/usuarios', nome: 'Usuários', ico: '👥', modulo: 'usuarios', perfis: ['admin'], soAdmin: true },
 ];
+
+// Menu enxuto: cada pessoa só vê as telas dos perfis dela (admin vê tudo; supervisor vê tudo menos Usuários)
+function podeVer(r) {
+  if (!r.perfis) return true;
+  if (ctx.perfis.includes('admin')) return true;
+  if (r.soAdmin) return false;
+  if (ctx.perfis.includes('supervisor')) return true;
+  return r.perfis.some(p => ctx.perfis.includes(p));
+}
 
 const cacheModulos = {};
 async function carregarModulo(nome) {
@@ -48,7 +57,9 @@ async function carregarModulo(nome) {
 
 function montarLayout() {
   const app = document.getElementById('app');
-  const itens = ROTAS.filter(r => !r.perfil || tem(r.perfil)).map(r => r.grupo
+  const visiveis = ROTAS.filter(r => r.grupo || podeVer(r))
+    .filter((r, i, a) => !r.grupo || (a[i + 1] && !a[i + 1].grupo)); // some com títulos de grupo vazios
+  const itens = visiveis.map(r => r.grupo
     ? `<div class="grupo">${h(r.grupo)}</div>`
     : `<a href="${r.hash}" data-hash="${r.hash}" title="${h(r.nome)}"><span class="ico">${r.ico}</span><span class="rot">${h(r.nome)}</span></a>`).join('');
   const iniciais = (ctx.nome || '?').split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase();
@@ -94,7 +105,11 @@ async function navegar() {
   const rota = ROTAS.find(r => r.hash && hash.startsWith(r.hash)) || ROTAS[1];
   document.querySelectorAll('.menu a').forEach(a => a.classList.toggle('ativo', a.dataset.hash === rota.hash));
   const el = document.getElementById('conteudo');
-  if (rota.perfil && !tem(rota.perfil)) { el.innerHTML = '<div class="card">Acesso restrito.</div>'; return; }
+  if (!podeVer(rota)) {
+    const primeira = ROTAS.find(r => r.hash && podeVer(r));
+    if (primeira && primeira !== rota) { location.hash = primeira.hash; return; }
+    el.innerHTML = '<div class="card">Acesso restrito.</div>'; return;
+  }
   const seq = ++navSeq;
   el.innerHTML = '<div class="vazio"><div class="spinner" style="margin:auto"></div></div>';
   try {

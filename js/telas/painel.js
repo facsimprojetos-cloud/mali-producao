@@ -1,4 +1,4 @@
-import { db } from '../app.js';
+import { db, tem } from '../app.js';
 import { h, num, moeda, data, chip, ler, chamar } from '../util.js';
 
 export async function render(el) {
@@ -27,7 +27,7 @@ export async function render(el) {
       ${kpi('Expedições pendentes', num(p.expedicoes_pendentes), '#/expedicao')}
       ${kpi('Operadores trabalhando', num(p.operadores_trabalhando), '#/producao')}
       ${kpi('Produzido hoje (interno)', num(p.producao_hoje), '#/producao')}
-      ${kpi('A pagar às facções', moeda(p.a_pagar), '#/fechamento')}
+      ${tem('financeiro') ? kpi('A pagar às facções', moeda(p.a_pagar), '#/fechamento') : ''}
     </div>
     <div class="grade g2" style="margin-top:16px">
       <div class="card"><h2>Envios atrasados</h2>
