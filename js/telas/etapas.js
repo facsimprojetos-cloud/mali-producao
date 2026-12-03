@@ -193,16 +193,21 @@ async function enviarOp(opId) {
   if (!its.length) return;
   const o = its[0], email = await emailEstamparia(), tot = its.reduce((a, x) => a + x.qtd, 0);
   const lotes = new Map(); its.forEach(x => { const k = x.lote + '|' + x.produto; if (!lotes.has(k)) lotes.set(k, []); lotes.get(k).push(x); });
-  const texto = [`OP DE ESTAMPARIA Nº ${o.op_numero} — ${EMPRESA}`, `Envio: ${data(o.op_data)}${o.op_previsao ? ` · Previsão: ${data(o.op_previsao)}` : ''}${o.op_estampa ? ` · Estampa: ${o.op_estampa}` : ''}`, `Total: ${tot} peças`, '',
-    ...[...lotes.values()].flatMap(l => [`Lote ${l[0].lote} · ${l[0].produto} (${l.reduce((a, x) => a + x.qtd, 0)} pç)`, ...l.map(x => `  ${x.cor} · ${x.tamanho} · ${x.qtd} pç`), ''])].join('\n');
+  const produtos = [...new Set(its.map(x => x.produto))].join(' / ');
+  // mesmo formato do AppSheet: assunto "OP n - PRODUTO - ESTAMPA"
+  const assunto = ['OP ' + o.op_numero, produtos, o.op_estampa].filter(Boolean).join(' - ');
+  const texto = [`📦 OP ${o.op_numero} - ${produtos}`, `📅 Envio: ${data(o.op_data)}${o.op_previsao ? `  ·  Previsão de retorno: ${data(o.op_previsao)}` : ''}`,
+    ...(o.op_estampa ? [`🎨 Estampa: ${o.op_estampa}`] : []), `🔢 Total: ${tot} peças`, '',
+    ...[...lotes.values()].flatMap(l => [`Lote ${l[0].lote} · ${l[0].produto} (${l.reduce((a, x) => a + x.qtd, 0)} pç)`, ...l.map(x => `  • ${x.cor} · ${x.tamanho}: ${x.qtd} pç`), '']),
+    `${EMPRESA} — Gestão de Produção`].join('\n');
   modal({
     titulo: `OP de estamparia nº ${o.op_numero}`,
-    corpo: `<pre style="white-space:pre-wrap;font-size:12px;max-height:340px;overflow:auto;background:#f8fafc;padding:10px;border-radius:8px">${h(texto)}</pre>
+    corpo: `<p><b>Assunto:</b> ${h(assunto)}</p><pre style="white-space:pre-wrap;font-size:12px;max-height:340px;overflow:auto;background:#f8fafc;padding:10px;border-radius:8px">${h(texto)}</pre>
       ${email ? `<p class="muted peq">Será enviado para <b>${h(email)}</b>.</p>` : '<p class="muted peq">Nenhum e-mail da estamparia cadastrado: informe ao gerar a próxima OP.</p>'}`,
     botoes: [{ texto: 'Fechar' },
       { texto: '🖨 Imprimir', acao: async () => { imprimirOp(o, lotes, tot); } },
       { texto: '✉ Enviar por e-mail', classe: 'pri', acao: async () => {
-        location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(`OP de estamparia nº ${o.op_numero} — ${EMPRESA}`)}&body=${encodeURIComponent(texto)}`;
+        location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(texto)}`;
       } }]
   });
 }
