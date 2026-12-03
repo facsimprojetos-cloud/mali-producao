@@ -32,7 +32,8 @@ select id as e1 from mali.envios where sublote_id = :'s1' \gset
 select mali.registrar_retorno(:'e1', 15, 2, 'INSPEÇÃO') as r1 \gset
 select saldo from mali.v_envios where id = :'e1';
 select id as et from mali.etapas where origem_id = :'r1' \gset
-select mali.iniciar_etapa(:'et','Ana');
+-- inspeção já entra em andamento (sem iniciar)
+select status from mali.v_etapas where id = :'et';
 select mali.concluir_etapa(:'et', 14, 1, 0, 'ESTOQUE');
 select produto,cor,tamanho,saldo from mali.v_estoque;
 -- conserto recebido
@@ -40,7 +41,18 @@ select id as c1 from mali.consertos where origem='RETORNO' \gset
 select mali.receber_conserto(:'c1', 2, 0, 'ESTOQUE');
 select codigo, status, na_faccao, em_etapa, em_conserto, no_estoque from mali.v_sublotes where id = :'s1';
 -- restante do envio
-select mali.registrar_retorno(:'e1', 3, 0, 'ESTOQUE');
+select mali.registrar_retorno(:'e1', 3, 0, 'ESTAMPARIA') as r3 \gset
+-- estamparia por OP: gera OP com o retorno, retorno da OP vai para revisão e embalagem
+select id as ee from mali.etapas where origem_id = :'r3' \gset
+select status from mali.v_etapas where id = :'ee';
+select mali.gerar_op_estampa_lote(array[:'ee'::uuid], current_date + 3, 'Logo') as op \gset
+select status, op_numero from mali.v_etapas where id = :'ee';
+select mali.retorno_op_estampa_lote((:'op'::jsonb->>'id')::uuid, jsonb_build_array(jsonb_build_object('etapa_id', :'ee', 'ok', 3, 'perda', 0)));
+select tipo, status, qtd from mali.v_etapas where origem_id = :'ee';
+select retorno_em is not null as op_retornou from mali.ops_estampa_lote;
+-- revisão e embalagem -> estoque
+select id as rv from mali.etapas where origem_id = :'ee' \gset
+select mali.concluir_etapa(:'rv', 3, 0, 0, 'ESTOQUE');
 select data_retorno is not null as finalizado from mali.envios where id = :'e1';
 -- produção interna
 select id as e2 from mali.envios where sublote_id = :'s2' \gset

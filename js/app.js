@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202612031540'; // atualizar a cada publicação
+const VERSAO = '202612031630'; // atualizar a cada publicação
 import { h, toast } from './util.js';
 
 export const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -27,9 +27,9 @@ const ROTAS = [
   { hash: '#/consertos', nome: 'Consertos', ico: '🛠️', modulo: 'consertos' },
   { grupo: 'Produção' },
   { hash: '#/producao', nome: 'Produção Interna', ico: '⏱️', modulo: 'producao' },
-  { hash: '#/estamparia', nome: 'Estamparia', ico: '🎨', modulo: 'etapas', tipo: 'ESTAMPARIA' },
-  { hash: '#/finalizacao', nome: 'Finalização', ico: '🪡', modulo: 'etapas', tipo: 'FINALIZAÇÃO' },
   { hash: '#/inspecao', nome: 'Inspeção', ico: '🔍', modulo: 'etapas', tipo: 'INSPEÇÃO' },
+  { hash: '#/estamparia', nome: 'Estamparia', ico: '🎨', modulo: 'etapas', tipo: 'ESTAMPARIA' },
+  { hash: '#/finalizacao', nome: 'Revisão e Embalagem', ico: '🪡', modulo: 'etapas', tipo: 'FINALIZAÇÃO' },
   { grupo: 'Estoque e entrega' },
   { hash: '#/estoque', nome: 'Estoque', ico: '🏬', modulo: 'estoque' },
   { hash: '#/expedicao', nome: 'Expedição', ico: '🚚', modulo: 'expedicao' },

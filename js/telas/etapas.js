@@ -1,76 +1,110 @@
 import { db, tem } from '../app.js';
-import { h, num, data, dataHora, chip, modal, chamar, ler, cadastros, opcoes, toast, pedirTexto, contem, minutos, formModal, ops, DESTINOS } from '../util.js';
+import { EMPRESA } from '../config.js';
+import { h, num, data, dataHora, chip, modal, chamar, ler, cadastros, opcoes, toast, pedirTexto, contem, formModal, ops, DESTINOS, imprimirHtml, hojeISO } from '../util.js';
 
+// Fluxo da produção: Retorno da facção → Inspeção → (Estamparia por OP) → Revisão e Embalagem → Estoque
 const estado = {};   // por tipo: { aba, busca }
-const TITULO = { 'ESTAMPARIA': 'Estamparia', 'FINALIZAÇÃO': 'Finalização interna', 'INSPEÇÃO': 'Inspeção' };
+const abertos = new Set(); // lotes/OPs expandidos (por padrão minimizados)
+const marcados = new Set(); // etapas de estamparia selecionadas para a OP
+const TITULO = { 'ESTAMPARIA': 'Estamparia', 'FINALIZAÇÃO': 'Revisão e Embalagem', 'INSPEÇÃO': 'Inspeção' };
 const DESCR = {
-  'ESTAMPARIA': 'Lotes que chegam para estampar: antes da costura (direto do corte) ou depois da produção. Também as OPs de estamparia feitas a partir do estoque.',
-  'FINALIZAÇÃO': 'Acabamento interno das peças que voltaram das facções.',
-  'INSPEÇÃO': 'Conferência de qualidade: aprovadas seguem para o estoque, com defeito voltam para conserto.',
+  'INSPEÇÃO': 'O lote entra aqui assim que a Gestão de Facção lança o retorno. Na conclusão: aprovadas seguem para Revisão e Embalagem ou Estamparia; defeito volta para conserto na facção de origem.',
+  'ESTAMPARIA': 'Selecione os sublotes inspecionados e gere a OP de estamparia (envio por e-mail). Quando a OP voltar, lance o retorno: as peças seguem para Revisão e Embalagem.',
+  'FINALIZAÇÃO': 'Peças semiacabadas aguardando revisão e embalagem. Ao concluir, seguem para o estoque.',
 };
 
 export async function render(el, rota) {
   const tipo = rota.tipo;
-  const st = estado[tipo] ||= { aba: 'aguardando', busca: '' };
+  const abas = tipo === 'ESTAMPARIA'
+    ? [['aguardando', 'Aguardando OP'], ['andamento', 'Na estamparia (OPs)'], ['concluidas', 'Concluídas'], ['ops', 'OP do estoque']]
+    : [['andamento', tipo === 'INSPEÇÃO' ? 'Em inspeção' : 'Em revisão'], ['concluidas', 'Concluídas']];
+  const st = estado[tipo] ||= { aba: abas[0][0], busca: '' };
   const perfil = tipo === 'ESTAMPARIA' ? 'estamparia' : 'qualidade';
   const pode = tem(perfil), sup = tem('supervisor');
-  const abas = [['aguardando', 'Aguardando'], ['andamento', 'Em andamento'], ['concluidas', 'Concluídas']];
-  if (tipo === 'ESTAMPARIA') abas.push(['ops', 'OP do estoque']);
+  const podeOp = tem('estamparia') || tem('qualidade');
   const cabHtml = `
     <div class="cab"><div><h1>${TITULO[tipo]}</h1><p>${DESCR[tipo]}</p></div>
-      ${tipo === 'ESTAMPARIA' && st.aba === 'ops' && (tem('estamparia') || tem('estoque')) ? '<button class="btn acento" id="nova-op">+ Nova OP de estamparia</button>' : ''}</div>
+      ${tipo === 'ESTAMPARIA' && st.aba === 'aguardando' && podeOp ? `<button class="btn acento" id="gerar-op" ${marcados.size ? '' : 'disabled'}>Gerar OP de estamparia (${marcados.size})</button>` : ''}
+      ${tipo === 'ESTAMPARIA' && st.aba === 'ops' && (tem('estamparia') || tem('estoque')) ? '<button class="btn acento" id="nova-op">+ Nova OP do estoque</button>' : ''}</div>
     <div class="abas">${abas.map(([k, r]) => `<button data-a="${k}" class="${st.aba === k ? 'ativo' : ''}">${r}</button>`).join('')}</div>
-    <div class="filtros"><label class="campo">Buscar<input id="busca" value="${h(st.busca)}" placeholder="Sublote, produto, cor…"></label></div>`;
+    <div class="filtros"><label class="campo">Buscar<input id="busca" value="${h(st.busca)}" placeholder="Lote, produto, cor, facção…"></label>
+      ${st.aba !== 'ops' ? '<button class="btn peq" id="abrir-todos" style="align-self:end">Expandir todos</button><button class="btn peq" id="fechar-todos" style="align-self:end">Minimizar todos</button>' : ''}</div>`;
   const ligar = () => {
     el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { st.aba = b.dataset.a; render(el, rota); });
     el.querySelector('#busca').onchange = (e) => { st.busca = e.target.value; render(el, rota); };
   };
   if (st.aba === 'ops') return renderOps(el, rota, cabHtml, ligar, st);
 
-  let q = db.from('v_etapas').select('*').eq('tipo', tipo).limit(500);
-  if (st.aba === 'aguardando') q = q.is('inicio', null).order('criado_em');
-  if (st.aba === 'andamento') q = q.not('inicio', 'is', null).is('fim', null).order('inicio');
-  if (st.aba === 'concluidas') q = q.not('fim', 'is', null).order('fim', { ascending: false }).limit(200);
-  const lista = (await ler(q)).filter(x => contem(x, ['sublote', 'produto', 'cor', 'tamanho', 'faccao', 'responsavel'], st.busca));
+  let q = db.from('v_etapas').select('*').eq('tipo', tipo).limit(1500);
+  if (st.aba === 'aguardando') q = q.is('fim', null).is('op_lote_id', null).order('criado_em');
+  if (st.aba === 'andamento') q = (tipo === 'ESTAMPARIA' ? q.not('op_lote_id', 'is', null) : q).is('fim', null).order('criado_em');
+  if (st.aba === 'concluidas') q = q.not('fim', 'is', null).order('fim', { ascending: false }).limit(300);
+  const lista = (await ler(q)).filter(x => contem(x, ['sublote', 'lote', 'produto', 'cor', 'tamanho', 'faccao', 'responsavel', 'op_numero'], st.busca));
+  for (const id of marcados) if (!lista.some(x => x.id === id) && st.aba === 'aguardando') marcados.delete(id);
+
+  // grupos: por OP (estamparia em andamento) ou por lote
+  const porOp = tipo === 'ESTAMPARIA' && st.aba === 'andamento';
   const grupos = new Map();
-  lista.forEach(x => { if (!grupos.has(x.lote)) grupos.set(x.lote, []); grupos.get(x.lote).push(x); });
+  lista.forEach(x => { const k = porOp ? `OP ${x.op_numero}` : x.lote; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(x); });
+  const aberto = (k) => !!st.busca || abertos.has(tipo + k);
+  const concl = st.aba === 'concluidas';
+  const sel = tipo === 'ESTAMPARIA' && st.aba === 'aguardando' && podeOp;
+  const ncol = 7 + (sel ? 1 : 0) + (concl ? 3 : 0);
 
   el.innerHTML = `${cabHtml}
     <p class="muted peq">${num(lista.length)} sublote(s) · ${num(lista.reduce((a, x) => a + x.qtd, 0))} peças</p>
     <div class="tabela-wrap"><table>
-      <thead><tr><th>Sublote</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Qtd</th><th>Origem</th><th>${st.aba === 'aguardando' ? 'Chegou' : 'Início'}</th>
-        ${st.aba === 'concluidas' ? '<th class="n">Aprov.</th><th class="n">Conserto</th><th class="n">Perda</th><th>Destino</th>' : '<th>Tempo</th><th>Responsável</th>'}<th></th></tr></thead>
-      <tbody>${[...grupos.entries()].map(([lote, itens]) => `<tr class="grupo"><td colspan="12">Lote ${h(lote)} · ${h(itens[0].produto)} · ${num(itens.reduce((a, x) => a + x.qtd, 0))} peças
-          ${pode && st.aba === 'aguardando' && itens.length > 1 ? `<button class="btn peq" data-ini-lote="${h(lote)}" style="margin-left:8px">Iniciar lote todo</button>` : ''}</td></tr>
-        ${itens.map(x => `<tr>
-        <td class="forte">${h(x.sublote)}</td><td>${h(x.produto)}</td><td>${h(x.cor)}</td><td>${h(x.tamanho)}</td><td class="n forte">${num(x.qtd)}</td>
-        <td class="peq">${h(origem(x))}</td>
-        <td>${dataHora(st.aba === 'aguardando' ? x.criado_em : x.inicio)}</td>
-        ${st.aba === 'concluidas'
-          ? `<td class="n">${num(x.qtd_aprovada)}</td><td class="n">${num(x.qtd_conserto)}</td><td class="n">${num(x.qtd_perda)}</td><td>${x.destino ? chip(rotDestino(x.destino)) : '—'}</td>`
-          : `<td>${x.minutos != null ? minutos(x.minutos) : ''}</td><td>${h(x.responsavel || '')}</td>`}
-        <td><div class="acoes">
-          ${pode && !x.inicio ? `<button class="btn peq" data-ini="${x.id}">▶ Iniciar</button>` : ''}
-          ${pode && !x.fim ? `<button class="btn pri peq" data-fim="${x.id}">✔ Concluir</button>` : ''}
-          ${sup && x.inicio ? `<button class="btn peq perigo" data-est="${x.id}">↩</button>` : ''}
-        </div></td></tr>`).join('')}`).join('') || '<tr><td colspan="12" class="vazio">Nada por aqui.</td></tr>'}</tbody></table></div>`;
+      <thead><tr>${sel ? '<th></th>' : ''}<th>Sublote</th><th>Cor</th><th>Tam.</th><th class="n">Qtd</th><th>Origem</th>
+        ${concl ? '<th class="n">Aprov.</th><th class="n">Conserto</th><th class="n">Perda</th><th>Destino</th>' : '<th>Responsável</th>'}<th></th></tr></thead>
+      <tbody>${[...grupos.entries()].map(([k, itens]) => {
+        const x0 = itens[0], tot = itens.reduce((a, x) => a + x.qtd, 0), nm = itens.filter(x => marcados.has(x.id)).length;
+        const tit = porOp ? `OP ${x0.op_numero} · enviada ${data(x0.op_data)}${x0.op_previsao ? ` · previsão ${data(x0.op_previsao)}` : ''}${x0.op_estampa ? ` · ${h(x0.op_estampa)}` : ''} · ${num(tot)} peças`
+          : `Lote ${h(k)} · ${h(x0.produto)} · ${num(tot)} peças · ${itens.length} sublotes`;
+        return `<tr class="grupo" data-toggle="${h(k)}" style="cursor:pointer"><td colspan="${ncol}"><span class="seta">${aberto(k) ? '▾' : '▸'}</span> ${tit}${nm ? ` · <b>${nm} selecionado(s)</b>` : ''}
+          ${sel ? `<button class="btn peq" data-sel-lote="${h(k)}" style="margin-left:8px">Selecionar lote</button>` : ''}
+          ${porOp && pode ? `<button class="btn pri peq" data-ret-op="${x0.op_lote_id}" style="margin-left:8px">Retorno da OP</button>` : ''}
+          ${porOp ? `<button class="btn peq" data-imp-op="${x0.op_lote_id}" style="margin-left:4px">🖨 / ✉ OP</button>` : ''}
+          ${porOp && sup ? `<button class="btn peq perigo" data-canc-op="${x0.op_lote_id}" style="margin-left:4px">↩</button>` : ''}
+          ${!porOp && !concl && pode && tipo !== 'ESTAMPARIA' && itens.length > 1 ? `<button class="btn pri peq" data-fim-lote="${h(k)}" style="margin-left:8px">✔ Concluir lote todo</button>` : ''}</td></tr>
+        ${itens.map(x => `<tr data-do="${h(k)}" ${aberto(k) ? '' : 'hidden'}>
+          ${sel ? `<td><input type="checkbox" data-mk="${x.id}" ${marcados.has(x.id) ? 'checked' : ''}></td>` : ''}
+          <td class="forte">${h(x.sublote)}${porOp ? `<div class="muted peq">${h(x.produto)}</div>` : ''}</td><td>${h(x.cor)}</td><td>${h(x.tamanho)}</td><td class="n forte">${num(x.qtd)}</td>
+          <td class="peq">${h(origem(x))}</td>
+          ${concl ? `<td class="n">${num(x.qtd_aprovada)}</td><td class="n">${num(x.qtd_conserto)}</td><td class="n">${num(x.qtd_perda)}</td><td>${x.destino ? chip(rotDestino(x.destino)) : '—'}</td>`
+            : `<td>${h(x.responsavel || '')}</td>`}
+          <td><div class="acoes">
+            ${pode && !x.fim && tipo !== 'ESTAMPARIA' ? `<button class="btn pri peq" data-fim="${x.id}">✔ Concluir</button>` : ''}
+            ${sup && x.fim ? `<button class="btn peq perigo" data-est="${x.id}" title="Estornar conclusão">↩</button>` : ''}
+          </div></td></tr>`).join('')}`;
+      }).join('') || `<tr><td colspan="${ncol}" class="vazio">Nada por aqui.</td></tr>`}</tbody></table></div>`;
   ligar();
   const acha = (id) => lista.find(x => x.id === id);
-  el.querySelectorAll('[data-ini]').forEach(b => b.onclick = async () => {
-    const v = await formModal({ titulo: `Iniciar ${TITULO[tipo].toLowerCase()} — ${acha(b.dataset.ini).sublote}`, botao: 'Iniciar', campos: [{ k: 'resp', r: 'Responsável (opcional)' }] });
-    if (v && await chamar(db, 'iniciar_etapa', { p_etapa_id: b.dataset.ini, p_responsavel: v.resp })) { toast('Iniciado.', 'ok'); render(el, rota); }
+  el.querySelectorAll('[data-toggle]').forEach(tr => tr.onclick = (ev) => {
+    if (ev.target.closest('button')) return;
+    const k = tr.dataset.toggle, abrir = !aberto(k);
+    abrir ? abertos.add(tipo + k) : abertos.delete(tipo + k);
+    tr.querySelector('.seta').textContent = abrir ? '▾' : '▸';
+    el.querySelectorAll('[data-do]').forEach(r => { if (r.dataset.do === k) r.hidden = !abrir; });
   });
-  el.querySelectorAll('[data-ini-lote]').forEach(b => b.onclick = async () => {
-    const itens = lista.filter(x => x.lote === b.dataset.iniLote && !x.inicio);
-    const v = await formModal({ titulo: `Iniciar lote ${b.dataset.iniLote}`, texto: `${itens.length} sublote(s) serão iniciados.`, botao: 'Iniciar todos', campos: [{ k: 'resp', r: 'Responsável (opcional)' }] });
-    if (!v) return;
-    for (const x of itens) if (!await chamar(db, 'iniciar_etapa', { p_etapa_id: x.id, p_responsavel: v.resp })) break;
-    toast('Lote iniciado.', 'ok'); render(el, rota);
+  el.querySelector('#abrir-todos').onclick = () => { grupos.forEach((_, k) => abertos.add(tipo + k)); render(el, rota); };
+  el.querySelector('#fechar-todos').onclick = () => { [...abertos].filter(k => k.startsWith(tipo)).forEach(k => abertos.delete(k)); render(el, rota); };
+  el.querySelectorAll('[data-mk]').forEach(cb => cb.onchange = () => { cb.checked ? marcados.add(cb.dataset.mk) : marcados.delete(cb.dataset.mk); render(el, rota); });
+  el.querySelectorAll('[data-sel-lote]').forEach(b => b.onclick = () => {
+    const its = grupos.get(b.dataset.selLote); const todos = its.every(x => marcados.has(x.id));
+    its.forEach(x => todos ? marcados.delete(x.id) : marcados.add(x.id)); render(el, rota);
   });
-  el.querySelectorAll('[data-fim]').forEach(b => b.onclick = () => concluir(acha(b.dataset.fim), () => render(el, rota)));
+  el.querySelector('#gerar-op')?.addEventListener('click', () => gerarOp(lista.filter(x => marcados.has(x.id)), () => { marcados.clear(); st.aba = 'andamento'; render(el, rota); }));
+  el.querySelectorAll('[data-ret-op]').forEach(b => b.onclick = () => retornoOp(lista.filter(x => x.op_lote_id === b.dataset.retOp), () => render(el, rota)));
+  el.querySelectorAll('[data-imp-op]').forEach(b => b.onclick = () => enviarOp(b.dataset.impOp));
+  el.querySelectorAll('[data-canc-op]').forEach(b => b.onclick = async () => {
+    const m = await pedirTexto('Desfazer OP', 'Os sublotes voltam para "Aguardando OP". Só é possível se nada retornou ainda.', { botao: 'Desfazer OP' });
+    if (m && await chamar(db, 'cancelar_op_estampa_lote', { p_op_id: b.dataset.cancOp, p_motivo: m })) { toast('OP desfeita.', 'ok'); render(el, rota); }
+  });
+  el.querySelectorAll('[data-fim]').forEach(b => b.onclick = () => concluir([acha(b.dataset.fim)], () => render(el, rota)));
+  el.querySelectorAll('[data-fim-lote]').forEach(b => b.onclick = () => concluir(grupos.get(b.dataset.fimLote).filter(x => !x.fim), () => render(el, rota)));
   el.querySelectorAll('[data-est]').forEach(b => b.onclick = async () => {
     const x = acha(b.dataset.est);
-    const m = await pedirTexto(`Estornar ${x.sublote}`, x.fim ? 'A conclusão será desfeita (só se o destino ainda não usou as peças).' : 'A etapa volta para "Aguardando".', { botao: 'Estornar' });
+    const m = await pedirTexto(`Estornar ${x.sublote}`, 'A conclusão será desfeita (só se o destino ainda não usou as peças).', { botao: 'Estornar' });
     if (m && await chamar(db, 'estornar_etapa', { p_etapa_id: x.id, p_motivo: m })) { toast('Estornado.', 'ok'); render(el, rota); }
   });
 }
@@ -79,33 +113,125 @@ function origem(x) {
   if (x.origem === 'CORTE') return 'Corte (antes da costura)';
   if (x.origem === 'RETORNO') return `Retorno ${x.faccao || ''}`;
   if (x.origem === 'CONSERTO') return `Conserto ${x.faccao || ''}`;
-  return 'Etapa anterior';
+  return { 'INSPEÇÃO': 'Inspeção', 'ESTAMPARIA': 'Estamparia', 'FINALIZAÇÃO': 'Revisão' }[x.tipo] ? 'Etapa anterior' : 'Etapa anterior';
 }
 const rotDestino = (d) => d === 'FACÇÃO' ? 'Liberado p/ costura' : DESTINOS[d];
 
-async function concluir(x, depois) {
-  const cad = await cadastros(db);
-  const destinos = Object.entries(DESTINOS).filter(([k]) => k !== x.tipo);
-  if (x.origem === 'CORTE') destinos.unshift(['FACÇÃO', 'Liberar para costura (facção)']);
-  const padrao = x.origem === 'CORTE' ? 'FACÇÃO' : x.tipo === 'INSPEÇÃO' ? 'ESTOQUE' : 'INSPEÇÃO';
+// Destinos por etapa: Inspeção → Revisão e Embalagem ou Estamparia; Revisão → Estoque (ou Estamparia)
+function destinosDe(tipo, origemCorte) {
+  if (tipo === 'INSPEÇÃO') return [['FINALIZAÇÃO', 'Revisão e Embalagem'], ['ESTAMPARIA', 'Estamparia']];
+  if (tipo === 'FINALIZAÇÃO') return [['ESTOQUE', 'Estoque (pronto)'], ['ESTAMPARIA', 'Estamparia']];
+  return origemCorte ? [['FACÇÃO', 'Liberar para costura (facção)'], ['FINALIZAÇÃO', 'Revisão e Embalagem']] : [['FINALIZAÇÃO', 'Revisão e Embalagem'], ['ESTOQUE', 'Estoque (pronto)']];
+}
+
+// Conclui um ou vários sublotes (lote todo). Conserto vai sempre para a facção de origem.
+async function concluir(itens, depois) {
+  if (!itens.length) return;
+  const x = itens[0], varios = itens.length > 1;
+  const semFac = itens.some(i => !i.faccao_id);
+  const cad = semFac ? await cadastros(db) : null;
+  const destinos = destinosDe(x.tipo, x.origem === 'CORTE');
   modal({
-    titulo: `Concluir ${TITULO[x.tipo].toLowerCase()} — ${x.sublote}`,
-    corpo: `<p>${h(x.produto)} ${h(x.cor)} ${h(x.tamanho)} · <b>${x.qtd}</b> peças</p>
-      <form id="fe" class="grade g3">
-        <label class="campo">Aprovadas<input type="number" name="ap" min="0" max="${x.qtd}" value="${x.qtd}"></label>
-        <label class="campo">Para conserto<input type="number" name="co" min="0" max="${x.qtd}" value="0"></label>
-        <label class="campo">Perda / descarte<input type="number" name="pe" min="0" max="${x.qtd}" value="0"></label>
-        <label class="campo">Destino das aprovadas<select name="dest">${destinos.map(([k, r]) => `<option value="${k}" ${k === padrao ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
-        <label class="campo">Facção do conserto<select name="fac">${opcoes(cad.faccoes.filter(f => f.ativo), x.faccao_id, 'nome', 'id', x.faccao_id ? undefined : 'Selecione…')}</select></label>
+    titulo: varios ? `Concluir ${TITULO[x.tipo].toLowerCase()} — lote ${x.lote}` : `Concluir ${TITULO[x.tipo].toLowerCase()} — ${x.sublote}`,
+    largo: varios,
+    corpo: `<form id="fe">
+      <div class="tabela-wrap"><table><thead><tr><th>Sublote</th><th>Cor</th><th>Tam.</th><th class="n">Qtd</th><th class="n">Aprovadas</th><th class="n">Conserto</th><th class="n">Perda / descarte</th></tr></thead>
+      <tbody>${itens.map(i => `<tr data-it="${i.id}"><td class="forte">${h(i.sublote)}</td><td>${h(i.cor)}</td><td>${h(i.tamanho)}</td><td class="n">${num(i.qtd)}</td>
+        <td class="n"><input class="inp num" type="number" data-k="ap" min="0" max="${i.qtd}" value="${i.qtd}"></td>
+        <td class="n"><input class="inp num" type="number" data-k="co" min="0" max="${i.qtd}" value="0"></td>
+        <td class="n"><input class="inp num" type="number" data-k="pe" min="0" max="${i.qtd}" value="0"></td></tr>`).join('')}</tbody></table></div>
+      <div class="grade g3" style="margin-top:10px">
+        <label class="campo">Destino das aprovadas<select name="dest">${destinos.map(([k, r], n) => `<option value="${k}" ${n === 0 ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
+        ${semFac ? `<label class="campo">Facção do conserto<select name="fac">${opcoes(cad.faccoes.filter(f => f.ativo), null)}</select></label>` : ''}
         <label class="campo">Observação<input name="obs"></label>
-      </form>`,
+      </div>
+      ${semFac ? '' : '<p class="muted peq">Peças para conserto voltam para a facção de onde vieram.</p>'}
+    </form>`,
     botoes: [{ texto: 'Cancelar' }, { texto: 'Concluir', classe: 'pri', acao: async (m) => {
-      const f = m.querySelector('#fe'), ap = +f.ap.value || 0, co = +f.co.value || 0, pe = +f.pe.value || 0;
-      if (ap + co + pe !== x.qtd) { toast(`Aprovadas + conserto + perda deve ser ${x.qtd}.`, 'erro'); return false; }
-      if (co > 0 && !f.fac.value) { toast('Escolha a facção que fará o conserto.', 'erro'); return false; }
-      if (!await chamar(db, 'concluir_etapa', { p_etapa_id: x.id, p_aprovada: ap, p_conserto: co, p_perda: pe, p_destino: ap > 0 ? f.dest.value : null,
-        p_faccao_conserto: co > 0 ? +f.fac.value : null, p_obs: f.obs.value || null })) return false;
-      toast('Concluído.', 'ok'); depois();
+      const f = m.querySelector('#fe');
+      const linhas = itens.map(i => { const tr = f.querySelector(`[data-it="${i.id}"]`), v = (k) => +tr.querySelector(`[data-k=${k}]`).value || 0; return { i, ap: v('ap'), co: v('co'), pe: v('pe') }; });
+      const ruim = linhas.find(l => l.ap + l.co + l.pe !== l.i.qtd);
+      if (ruim) { toast(`${ruim.i.sublote}: aprovadas + conserto + perda deve ser ${ruim.i.qtd}.`, 'erro'); return false; }
+      if (semFac && linhas.some(l => l.co > 0 && !l.i.faccao_id) && !f.fac.value) { toast('Escolha a facção que fará o conserto.', 'erro'); return false; }
+      for (const l of linhas) {
+        const ok = await chamar(db, 'concluir_etapa', { p_etapa_id: l.i.id, p_aprovada: l.ap, p_conserto: l.co, p_perda: l.pe, p_destino: l.ap > 0 ? f.dest.value : null,
+          p_faccao_conserto: l.co > 0 && !l.i.faccao_id ? +f.fac.value : null, p_obs: f.obs.value || null });
+        if (!ok) { depois(); return false; }
+      }
+      toast(varios ? `${linhas.length} sublotes concluídos.` : 'Concluído.', 'ok'); depois();
+    } }]
+  });
+}
+
+// ---------- OP de estamparia (sublotes inspecionados) ----------
+async function emailEstamparia() {
+  const [p] = await ler(db.from('parametros').select('valor').eq('chave', 'email_estamparia'));
+  return p?.valor || '';
+}
+
+async function gerarOp(itens, depois) {
+  if (!itens.length) return;
+  const email = await emailEstamparia();
+  const tot = itens.reduce((a, x) => a + x.qtd, 0);
+  const v = await formModal({ titulo: 'Gerar OP de estamparia', texto: `${itens.length} sublote(s) · ${num(tot)} peças. Os sublotes passam para "Na estamparia".`, botao: 'Gerar OP', campos: [
+    { k: 'prev', r: 'Previsão de retorno', tipo: 'date' },
+    { k: 'estampa', r: 'Estampa' },
+    { k: 'obs', r: 'Observação' },
+    { k: 'email', r: 'E-mail da estamparia', valor: email }] });
+  if (!v) return;
+  const r = await chamar(db, 'gerar_op_estampa_lote', { p_etapas: itens.map(x => x.id), p_previsao: v.prev || null, p_estampa: v.estampa || null, p_obs: v.obs || null });
+  if (!r) return;
+  if ((v.email || '') !== email && v.email) await chamar(db, 'salvar_email_estamparia', { p_email: v.email });
+  toast(`OP ${r.numero} gerada.`, 'ok');
+  depois();
+  enviarOp(r.id);
+}
+
+// Monta o resumo da OP: e-mail (abre o programa de e-mail já preenchido) e impressão
+async function enviarOp(opId) {
+  const its = await ler(db.from('v_etapas').select('*').eq('op_lote_id', opId).order('lote').order('tamanho_ordem'));
+  if (!its.length) return;
+  const o = its[0], email = await emailEstamparia(), tot = its.reduce((a, x) => a + x.qtd, 0);
+  const lotes = new Map(); its.forEach(x => { const k = x.lote + '|' + x.produto; if (!lotes.has(k)) lotes.set(k, []); lotes.get(k).push(x); });
+  const texto = [`OP DE ESTAMPARIA Nº ${o.op_numero} — ${EMPRESA}`, `Envio: ${data(o.op_data)}${o.op_previsao ? ` · Previsão: ${data(o.op_previsao)}` : ''}${o.op_estampa ? ` · Estampa: ${o.op_estampa}` : ''}`, `Total: ${tot} peças`, '',
+    ...[...lotes.values()].flatMap(l => [`Lote ${l[0].lote} · ${l[0].produto} (${l.reduce((a, x) => a + x.qtd, 0)} pç)`, ...l.map(x => `  ${x.cor} · ${x.tamanho} · ${x.qtd} pç`), ''])].join('\n');
+  modal({
+    titulo: `OP de estamparia nº ${o.op_numero}`,
+    corpo: `<pre style="white-space:pre-wrap;font-size:12px;max-height:340px;overflow:auto;background:#f8fafc;padding:10px;border-radius:8px">${h(texto)}</pre>
+      ${email ? `<p class="muted peq">Será enviado para <b>${h(email)}</b>.</p>` : '<p class="muted peq">Nenhum e-mail da estamparia cadastrado: informe ao gerar a próxima OP.</p>'}`,
+    botoes: [{ texto: 'Fechar' },
+      { texto: '🖨 Imprimir', acao: async () => { imprimirOp(o, lotes, tot); } },
+      { texto: '✉ Enviar por e-mail', classe: 'pri', acao: async () => {
+        location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(`OP de estamparia nº ${o.op_numero} — ${EMPRESA}`)}&body=${encodeURIComponent(texto)}`;
+      } }]
+  });
+}
+
+function imprimirOp(o, lotes, tot) {
+  imprimirHtml(`<div class="romaneio"><h1>${h(EMPRESA)} — OP DE ESTAMPARIA Nº ${o.op_numero}</h1>
+    <div>Envio: <b>${data(o.op_data)}</b>${o.op_previsao ? ` · Previsão: <b>${data(o.op_previsao)}</b>` : ''}${o.op_estampa ? ` · Estampa: <b>${h(o.op_estampa)}</b>` : ''} · Total: <b>${num(tot)} peças</b></div>
+    <table><thead><tr><th>Lote</th><th>Produto</th><th>Sublote</th><th>Cor</th><th>Tam.</th><th>Qtd</th></tr></thead>
+    <tbody>${[...lotes.values()].flat().map(x => `<tr><td>${h(x.lote)}</td><td>${h(x.produto)}</td><td>${h(x.sublote)}</td><td>${h(x.cor)}</td><td>${h(x.tamanho)}</td><td style="text-align:right">${num(x.qtd)}</td></tr>`).join('')}</tbody></table>
+    <div class="assin"><div>Enviado por</div><div>Estamparia — recebido em ___/___/____</div></div></div>`);
+}
+
+async function retornoOp(itens, depois) {
+  const x = itens[0], todosCorte = itens.every(i => i.origem === 'CORTE');
+  const destinos = todosCorte ? [['FACÇÃO', 'Liberar para costura (facção)'], ['FINALIZAÇÃO', 'Revisão e Embalagem']] : [['FINALIZAÇÃO', 'Revisão e Embalagem'], ['ESTOQUE', 'Estoque (pronto)']];
+  modal({
+    titulo: `Retorno da OP ${x.op_numero}`, largo: true,
+    corpo: `<form id="fr"><div class="tabela-wrap"><table><thead><tr><th>Lote</th><th>Sublote</th><th>Cor</th><th>Tam.</th><th class="n">Enviado</th><th class="n">Estampadas</th><th class="n">Perda</th></tr></thead>
+      <tbody>${itens.map(i => `<tr data-it="${i.id}"><td>${h(i.lote)}</td><td class="forte">${h(i.sublote)}</td><td>${h(i.cor)}</td><td>${h(i.tamanho)}</td><td class="n">${num(i.qtd)}</td>
+        <td class="n"><input class="inp num" type="number" data-k="ok" min="0" max="${i.qtd}" value="${i.qtd}"></td>
+        <td class="n"><input class="inp num" type="number" data-k="pe" min="0" max="${i.qtd}" value="0"></td></tr>`).join('')}</tbody></table></div>
+      <label class="campo" style="margin-top:10px;max-width:320px">Destino das peças estampadas<select name="dest">${destinos.map(([k, r]) => `<option value="${k}">${r}</option>`).join('')}</select></label></form>`,
+    botoes: [{ texto: 'Cancelar' }, { texto: 'Registrar retorno', classe: 'pri', acao: async (m) => {
+      const f = m.querySelector('#fr');
+      const its = itens.map(i => { const tr = f.querySelector(`[data-it="${i.id}"]`); return { i, ok: +tr.querySelector('[data-k=ok]').value || 0, pe: +tr.querySelector('[data-k=pe]').value || 0 }; });
+      const ruim = its.find(l => l.ok + l.pe !== l.i.qtd);
+      if (ruim) { toast(`${ruim.i.sublote}: estampadas + perda deve ser ${ruim.i.qtd}.`, 'erro'); return false; }
+      if (!await chamar(db, 'retorno_op_estampa_lote', { p_op_id: x.op_lote_id, p_itens: its.map(l => ({ etapa_id: l.i.id, ok: l.ok, perda: l.pe })), p_destino: f.dest.value })) return false;
+      toast('Retorno da OP registrado.', 'ok'); depois();
     } }]
   });
 }

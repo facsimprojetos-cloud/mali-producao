@@ -83,8 +83,9 @@ export async function render(el) {
   el.querySelectorAll('[data-hist]').forEach(b => b.onclick = () => historico(acha(b.dataset.hist), () => render(el)));
 }
 
-export function destinoPadrao(produto) {
-  return produto?.estamparia_apos ? 'ESTAMPARIA' : 'INSPEÇÃO';
+// Fluxo: retorno da facção → Inspeção → (Estamparia) → Revisão e Embalagem → Estoque
+export function destinoPadrao() {
+  return 'INSPEÇÃO';
 }
 
 function formRetorno(e, cad, depois) {
