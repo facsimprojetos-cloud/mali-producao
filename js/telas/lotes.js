@@ -6,6 +6,7 @@ import { imprimirRomaneio } from '../romaneio.js';
 let aba = 'separar';
 let busca = '';
 const selecionados = new Map(); // sublote_id -> qtd
+const abertos = new Set(); // lotes expandidos (por padrão ficam minimizados)
 
 export async function render(el) {
   if (aba === 'remessas') return renderRemessas(el);
@@ -19,13 +20,15 @@ export async function render(el) {
 
   el.innerHTML = `
     ${cab(pode)}
-    <div class="filtros"><label class="campo">Buscar<input id="busca" value="${h(busca)}" placeholder="Lote, produto, cor, pedido…"></label></div>
+    <div class="filtros"><label class="campo">Buscar<input id="busca" value="${h(busca)}" placeholder="Lote, produto, cor, pedido…"></label>
+      <button class="btn peq" id="abrir-todos" style="align-self:end">Expandir todos</button><button class="btn peq" id="fechar-todos" style="align-self:end">Minimizar todos</button></div>
     <div class="tabela-wrap"><table>
       <thead><tr>${pode ? '<th></th>' : ''}<th>Sublote</th><th>Produto</th><th>Cor</th><th>Tam.</th><th>Pedido</th><th class="n">Cortado</th><th class="n">A distribuir</th>${pode ? '<th class="n">Enviar</th>' : ''}</tr></thead>
       <tbody>${[...grupos.entries()].map(([lote, itens]) => `
-        <tr class="grupo"><td colspan="${ncol}">Lote ${h(lote)} · ${h(itens[0].produto)} · ${num(itens.reduce((a, s) => a + s.qtd_saldo, 0))} peças
+        <tr class="grupo" data-toggle="${h(lote)}" style="cursor:pointer"><td colspan="${ncol}"><span class="seta">${aberto(lote) ? '▾' : '▸'}</span> Lote ${h(lote)} · ${h(itens[0].produto)} · ${num(itens.reduce((a, s) => a + s.qtd_saldo, 0))} peças · ${itens.length} sublotes
+          ${(() => { const n = itens.filter(s => selecionados.has(s.id)).length; return n ? ` · <b>${n} selecionado${n > 1 ? 's' : ''}</b>` : ''; })()}
           ${pode ? `<button class="btn peq" data-tudo="${h(lote)}" style="margin-left:8px">Selecionar lote</button>` : ''}</td></tr>
-        ${itens.map(s => `<tr>
+        ${itens.map(s => `<tr data-do-lote="${h(lote)}" ${aberto(lote) ? '' : 'hidden'}>
           ${pode ? `<td><input type="checkbox" data-sel="${s.id}" ${selecionados.has(s.id) ? 'checked' : ''}></td>` : ''}
           <td class="forte">${h(s.codigo)}</td><td>${h(s.produto)}</td><td>${h(s.cor)}</td><td>${h(s.tamanho)}</td><td>${s.pedido_numero || ''}</td>
           <td class="n">${num(s.qtd_cortada)}</td><td class="n forte">${num(s.qtd_saldo)}</td>
@@ -34,6 +37,15 @@ export async function render(el) {
       </tbody></table></div>`;
 
   ligarAbas(el);
+  el.querySelectorAll('[data-toggle]').forEach(tr => tr.onclick = (ev) => {
+    if (ev.target.closest('button')) return;
+    const lote = tr.dataset.toggle, abrir = !aberto(lote);
+    if (abrir) abertos.add(lote); else abertos.delete(lote);
+    tr.querySelector('.seta').textContent = abrir ? '▾' : '▸';
+    el.querySelectorAll('[data-do-lote]').forEach(r => { if (r.dataset.doLote === lote) r.hidden = !abrir; });
+  });
+  el.querySelector('#abrir-todos').onclick = () => { grupos.forEach((_, l) => abertos.add(l)); render(el); };
+  el.querySelector('#fechar-todos').onclick = () => { abertos.clear(); render(el); };
   el.querySelector('#busca').onchange = (e) => { busca = e.target.value; render(el); };
   const btn = el.querySelector('#enviar');
   const atualizar = () => { if (btn) { btn.disabled = !selecionados.size; btn.textContent = `Enviar para facção (${selecionados.size})`; } };
@@ -51,6 +63,8 @@ export async function render(el) {
   el.querySelectorAll('[data-qtd]').forEach(i => i.oninput = () => { if (selecionados.has(i.dataset.qtd)) selecionados.set(i.dataset.qtd, +i.value); });
   btn?.addEventListener('click', () => telaEnvio(lista.filter(s => selecionados.has(s.id)), () => render(el)));
 }
+
+const aberto = (lote) => !!busca || abertos.has(lote);
 
 function cab(pode) {
   return `<div class="cab"><div><h1>2 - Lotes / Envio</h1><p>Selecione os sublotes cortados e envie para uma facção ou para a produção interna (gera o romaneio).</p></div>
