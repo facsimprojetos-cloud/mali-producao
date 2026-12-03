@@ -194,12 +194,15 @@ async function enviarOp(opId) {
   const o = its[0], email = await emailEstamparia(), tot = its.reduce((a, x) => a + x.qtd, 0);
   const lotes = new Map(); its.forEach(x => { const k = x.lote + '|' + x.produto; if (!lotes.has(k)) lotes.set(k, []); lotes.get(k).push(x); });
   const produtos = [...new Set(its.map(x => x.produto))].join(' / ');
-  // mesmo formato do AppSheet: assunto "OP n - PRODUTO - ESTAMPA"
-  const assunto = ['OP ' + o.op_numero, produtos, o.op_estampa].filter(Boolean).join(' - ');
-  const texto = [`📦 OP ${o.op_numero} - ${produtos}`, `📅 Envio: ${data(o.op_data)}${o.op_previsao ? `  ·  Previsão de retorno: ${data(o.op_previsao)}` : ''}`,
-    ...(o.op_estampa ? [`🎨 Estampa: ${o.op_estampa}`] : []), `🔢 Total: ${tot} peças`, '',
-    ...[...lotes.values()].flatMap(l => [`Lote ${l[0].lote} · ${l[0].produto} (${l.reduce((a, x) => a + x.qtd, 0)} pç)`, ...l.map(x => `  • ${x.cor} · ${x.tamanho}: ${x.qtd} pç`), '']),
-    `${EMPRESA} — Gestão de Produção`].join('\n');
+  // Mesmo texto do AppSheet (ação "ABRIR CHAT" da tabela OP ESTAMPARIA)
+  const assunto = `OP ${o.op_numero} - ${produtos} - ESTAMPARIA`;
+  const tams = [...new Map(its.map(x => [x.tamanho, x.tamanho_ordem ?? 0])).entries()].sort((p, q) => p[1] - q[1]).map(t => t[0]);
+  const variosLotes = lotes.size > 1;
+  const linhas = [...lotes.values()].flatMap(l => [...(variosLotes ? [`Lote ${l[0].lote} · ${l[0].produto}`] : []),
+    ...l.map(x => `${x.tamanho} — ${x.cor} — ${x.qtd} un.`), ...(variosLotes ? [''] : [])]);
+  const texto = [`📦 OP ${o.op_numero} – ${produtos}`, '', `📅 Data: ${data(o.op_data)}`, `⏳ Previsão: ${o.op_previsao ? data(o.op_previsao) : ''}`,
+    `🖨️ Estampa: ${o.op_estampa || ''}`, '', 'GRADE / COR / QTD', '', ...linhas, '', '📊 TOTAL POR GRADE', '',
+    ...tams.map(t => `${t}: ${its.filter(x => x.tamanho === t).reduce((a, x) => a + x.qtd, 0)}`), '', `📊 TOTAL OP: ${tot} peças`].join('\n');
   modal({
     titulo: `OP de estamparia nº ${o.op_numero}`,
     corpo: `<p><b>Assunto:</b> ${h(assunto)}</p><pre style="white-space:pre-wrap;font-size:12px;max-height:340px;overflow:auto;background:#f8fafc;padding:10px;border-radius:8px">${h(texto)}</pre>
