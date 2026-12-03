@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202612031645'; // atualizar a cada publicação
+const VERSAO = '202612031650'; // atualizar a cada publicação
 import { h, toast } from './util.js';
 
 export const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -40,12 +40,11 @@ const ROTAS = [
   { hash: '#/usuarios', nome: 'Usuários', ico: '👥', modulo: 'usuarios', perfis: ['admin'], soAdmin: true },
 ];
 
-// Menu enxuto: cada pessoa só vê as telas dos perfis dela (admin vê tudo; supervisor vê tudo menos Usuários)
+// Menu enxuto: cada pessoa só vê as telas dos perfis dela (admin vê tudo; supervisor só libera estornos, não telas)
 function podeVer(r) {
   if (!r.perfis) return true;
   if (ctx.perfis.includes('admin')) return true;
   if (r.soAdmin) return false;
-  if (ctx.perfis.includes('supervisor')) return true;
   return r.perfis.some(p => ctx.perfis.includes(p));
 }
 
