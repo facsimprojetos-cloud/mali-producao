@@ -135,16 +135,19 @@ async function telaEnvio(itens, depois) {
 }
 
 async function renderRemessas(el) {
-  const rems = await ler(db.from('v_remessas').select('*').order('data', { ascending: false }).limit(200));
+  let q = db.from('v_remessas').select('*').order('data', { ascending: false });
+  const b = busca.replace(/[,()%*]/g, ' ').trim();
+  q = b ? q.or(`lotes.ilike.*${b}*,faccao.ilike.*${b}*,produtos.ilike.*${b}*${/^\d+$/.test(b) ? `,numero.eq.${b}` : ''}`).limit(300) : q.limit(200);
+  const rems = await ler(q);
   const pode = tem('faccao');
-  const lista = rems.filter(r => contem(r, ['numero', 'faccao', 'obs'], busca));
+  const lista = rems;
   el.innerHTML = `${cab(pode)}
-    <div class="filtros"><label class="campo">Buscar<input id="busca" value="${h(busca)}" placeholder="Nº, facção…"></label></div>
-    <div class="tabela-wrap"><table><thead><tr><th>Nº</th><th>Data</th><th>Facção</th><th class="n">Itens</th><th class="n">Peças</th><th class="n">Valor</th><th>Previsão</th><th></th></tr></thead>
-    <tbody>${lista.map(r => `<tr><td class="forte">${r.numero}</td><td>${dataHora(r.data)}</td><td>${h(r.faccao)}</td><td class="n">${r.itens}</td><td class="n">${num(r.qtd_total)}</td>
+    <div class="filtros"><label class="campo">Buscar<input id="busca" value="${h(busca)}" placeholder="Lote (ex.: 24-09), facção, produto…"></label></div>
+    <div class="tabela-wrap"><table><thead><tr><th>Nº</th><th>Data</th><th>Facção</th><th>Lote</th><th>Produto</th><th class="n">Itens</th><th class="n">Peças</th><th class="n">Valor</th><th>Previsão</th><th></th></tr></thead>
+    <tbody>${lista.map(r => `<tr><td class="forte">${r.numero}</td><td>${dataHora(r.data)}</td><td>${h(r.faccao)}</td><td>${h(r.lotes || '')}</td><td>${h(r.produtos || '')}</td><td class="n">${r.itens}</td><td class="n">${num(r.qtd_total)}</td>
       <td class="n">${moeda(r.valor_total)}</td><td>${data(r.previsao)}</td>
-      <td><div class="acoes"><button class="btn peq" data-imp="${r.id}">🖨 Romaneio</button>${pode ? `<button class="btn peq" data-ed="${r.id}">Editar</button>` : ''}</div></td></tr>`).join('')
-      || '<tr><td colspan="8" class="vazio">Nenhum romaneio.</td></tr>'}</tbody></table></div>`;
+      <td><div class="acoes"><button class="btn peq" data-imp="${r.id}">🖨 Folha de envio</button>${pode ? `<button class="btn peq" data-ed="${r.id}">Editar</button>` : ''}</div></td></tr>`).join('')
+      || '<tr><td colspan="10" class="vazio">Nenhum envio encontrado.</td></tr>'}</tbody></table></div>`;
   ligarAbas(el);
   el.querySelector('#busca').onchange = (e) => { busca = e.target.value; render(el); };
   el.querySelectorAll('[data-imp]').forEach(b => b.onclick = () => imprimirRomaneio(b.dataset.imp));

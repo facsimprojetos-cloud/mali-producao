@@ -1,4 +1,5 @@
 import { db, tem } from '../app.js';
+import { imprimirRomaneio } from '../romaneio.js';
 import { h, num, moeda, data, chip, modal, chamar, ler, cadastros, opcoes, toast, hojeISO, pedirTexto, confirmar, distintos, filtroSel, contem, DESTINOS } from '../util.js';
 
 let aba = 'aberto';
@@ -52,11 +53,13 @@ export async function render(el) {
         ${pode && !e.data_retorno && aba === 'interna' ? `<button class="btn pri peq" data-ret="${e.id}">Finalizar lote</button>` : ''}
         ${pode && !e.data_retorno ? `<button class="btn peq" data-oc="${e.id}">Ocorrência</button>` : ''}
         ${e.qtd_boas + e.qtd_defeito > 0 ? `<button class="btn peq" data-hist="${e.id}">Retornos</button>` : ''}
+        ${e.remessa_id ? `<button class="btn peq" data-rom="${e.remessa_id}" title="Reimprimir a folha de envio">🖨</button>` : ''}
         ${pode && !e.data_retorno && e.saldo > 0 && e.qtd_boas + e.qtd_defeito > 0 ? `<button class="btn peq" data-fin="${e.id}">Encerrar saldo</button>` : ''}
         ${sup && e.data_retorno && e.saldo > 0 ? `<button class="btn peq" data-reab="${e.id}">Reabrir</button>` : ''}
         ${sup && e.qtd_boas + e.qtd_defeito === 0 ? `<button class="btn peq perigo" data-del="${e.id}">🗑</button>` : ''}
       </div></td></tr>`).join('')}</tbody></table></div>`).join('') || '<div class="vazio">Nada por aqui.</div>';
 
+  el.querySelectorAll('[data-rom]').forEach(b => b.onclick = () => imprimirRomaneio(b.dataset.rom));
   const acha = (id) => filtrada.find(x => x.id === id);
   el.querySelectorAll('[data-ret]').forEach(b => b.onclick = () => formRetorno(acha(b.dataset.ret), cad, () => render(el)));
   el.querySelectorAll('[data-oc]').forEach(b => b.onclick = async () => {
