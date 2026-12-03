@@ -175,7 +175,7 @@ export function imprimirEtiquetas(etiquetas, empresa) {
 
 // Etiqueta de volume do corte (igual à planilha "ETIQUETA VOLUME MALI CORTE"):
 // uma por tamanho (soma das cores), QR = lote + tamanho, facção em branco;
-// depois duas etiquetas de RETORNO PARCIAL por tamanho. Folha A4, duas por linha.
+// depois uma etiqueta de RETORNO PARCIAL por tamanho. Folha A4, duas por linha (8 por folha).
 export function imprimirEtiquetasVolume(lote, produto, tamanhos) {
   const hoje = new Date().toLocaleDateString('pt-BR');
   const linha = (rot, val) => `<tr><th>${rot}</th><td>${val}</td></tr>`;
@@ -196,7 +196,7 @@ export function imprimirEtiquetasVolume(lote, produto, tamanhos) {
     </div>`;
   const area = document.getElementById('impressao');
   area.className = 'modo-volume';
-  area.innerHTML = `<div class="ev-folha">${tamanhos.map(t => etq(t, false)).join('')}${tamanhos.flatMap(t => [etq(t, true), etq(t, true)]).join('')}</div>`;
+  area.innerHTML = `<div class="ev-folha">${tamanhos.map(t => etq(t, false)).join('')}${tamanhos.map(t => etq(t, true)).join('')}</div>`;
   setTimeout(() => window.print(), 300);
 }
 

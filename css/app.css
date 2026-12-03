@@ -166,14 +166,14 @@ tr.grupo td{background:#f3f4f6;font-weight:800}
 /* Etiqueta de volume do corte (A4, duas por linha) */
 @page volume{size:A4 portrait;margin:12mm}
 .modo-volume .ev-folha{page:volume}
-.ev-folha{display:grid;grid-template-columns:1fr 1fr;gap:7mm 6mm;font-family:Arial,sans-serif;color:#000;width:100%;padding:0;box-sizing:border-box}
+.ev-folha{display:grid;grid-template-columns:1fr 1fr;gap:5mm 6mm;font-family:Arial,sans-serif;color:#000;width:100%;padding:0;box-sizing:border-box}
 .ev{break-inside:avoid;page-break-inside:avoid}
-.ev-tit{font-weight:900;font-size:13pt;margin-bottom:1.5mm}
+.ev-tit{font-weight:900;font-size:12pt;margin-bottom:1mm}
 .ev-corpo{display:flex;align-items:center;gap:2mm;border-top:2px solid #000;min-width:0}
 .ev-qr{flex:0 0 26mm}.ev-qr svg,.ev-qr img{width:26mm;height:26mm;display:block}
 .ev table{border-collapse:collapse;flex:1;min-width:0;width:100%;table-layout:fixed}
 .ev td{overflow-wrap:anywhere}
-.ev th,.ev td{border-top:1px solid #000;border-bottom:0;font-size:12pt;font-weight:800;padding:1.6mm 1.5mm;text-align:left;height:6mm}
+.ev th,.ev td{border-top:1px solid #000;border-bottom:0;font-size:12pt;font-weight:800;padding:1.2mm 1.5mm;text-align:left;height:5.5mm;line-height:1.15}
 .ev tr:first-child th,.ev tr:first-child td{border-top:0}
 .ev th{width:24mm;white-space:nowrap}
 .ev td{font-size:13pt}
