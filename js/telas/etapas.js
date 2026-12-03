@@ -38,7 +38,8 @@ export async function render(el, rota) {
   let q = db.from('v_etapas').select('*').eq('tipo', tipo).limit(1500);
   if (st.aba === 'aguardando') q = q.is('fim', null).is('op_lote_id', null).order('criado_em');
   if (st.aba === 'andamento') q = (tipo === 'ESTAMPARIA' ? q.not('op_lote_id', 'is', null) : q).is('fim', null).order('criado_em');
-  if (st.aba === 'concluidas') q = q.not('fim', 'is', null).order('fim', { ascending: false }).limit(300);
+  // registros antigos do AppSheet encerrados na implantação não aparecem
+  if (st.aba === 'concluidas') q = q.not('fim', 'is', null).or('obs.is.null,obs.not.ilike.*implantação*').order('fim', { ascending: false }).limit(300);
   const lista = (await ler(q)).filter(x => contem(x, ['sublote', 'lote', 'produto', 'cor', 'tamanho', 'faccao', 'responsavel', 'op_numero'], st.busca));
   for (const id of marcados) if (!lista.some(x => x.id === id) && st.aba === 'aguardando') marcados.delete(id);
 
