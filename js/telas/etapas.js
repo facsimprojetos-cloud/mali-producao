@@ -9,14 +9,14 @@ const marcados = new Set(); // etapas de estamparia selecionadas para a OP
 const TITULO = { 'ESTAMPARIA': 'Estamparia', 'FINALIZAÇÃO': 'Revisão e Embalagem', 'INSPEÇÃO': 'Inspeção' };
 const DESCR = {
   'INSPEÇÃO': 'O lote entra aqui assim que a Gestão de Facção lança o retorno. Na conclusão: aprovadas seguem para Revisão e Embalagem ou Estamparia; defeito volta para conserto na facção de origem.',
-  'ESTAMPARIA': 'Selecione os sublotes inspecionados e gere a OP de estamparia (envio por e-mail). Quando a OP voltar, lance o retorno: as peças seguem para Revisão e Embalagem.',
-  'FINALIZAÇÃO': 'Peças semiacabadas aguardando revisão e embalagem. Ao concluir, seguem para o estoque.',
+  'ESTAMPARIA': 'Chega aqui o que a Inspeção ou a Revisão mandou estampar. Selecione os sublotes e gere a OP de estamparia (envio por e-mail). Quando a OP voltar, lance o retorno: as peças voltam para Revisão e Embalagem.',
+  'FINALIZAÇÃO': 'Estoque de peça lisa (semiacabada). Envie o que for preciso para a Estamparia ou, revisado e embalado, para o Estoque. Dá para enviar só uma parte: o restante continua aqui.',
 };
 
 export async function render(el, rota) {
   const tipo = rota.tipo;
   const abas = tipo === 'ESTAMPARIA'
-    ? [['aguardando', 'Aguardando OP'], ['andamento', 'Na estamparia (OPs)'], ['concluidas', 'Concluídas'], ['ops', 'OP do estoque']]
+    ? [['aguardando', 'Aguardando OP'], ['andamento', 'Na estamparia (OPs)'], ['concluidas', 'Concluídas']]
     : [['andamento', tipo === 'INSPEÇÃO' ? 'Em inspeção' : 'Em revisão'], ['concluidas', 'Concluídas']];
   const st = estado[tipo] ||= { aba: abas[0][0], busca: '' };
   const perfil = tipo === 'ESTAMPARIA' ? 'estamparia' : 'qualidade';
@@ -25,7 +25,7 @@ export async function render(el, rota) {
   const cabHtml = `
     <div class="cab"><div><h1>${TITULO[tipo]}</h1><p>${DESCR[tipo]}</p></div>
       ${tipo === 'ESTAMPARIA' && st.aba === 'aguardando' && podeOp ? `<button class="btn acento" id="gerar-op" ${marcados.size ? '' : 'disabled'}>Gerar OP de estamparia (${marcados.size})</button>` : ''}
-      ${tipo === 'ESTAMPARIA' && st.aba === 'ops' && (tem('estamparia') || tem('estoque')) ? '<button class="btn acento" id="nova-op">+ Nova OP do estoque</button>' : ''}</div>
+</div>
     <div class="abas">${abas.map(([k, r]) => `<button data-a="${k}" class="${st.aba === k ? 'ativo' : ''}">${r}</button>`).join('')}</div>
     <div class="filtros"><label class="campo">Buscar<input id="busca" value="${h(st.busca)}" placeholder="Lote, produto, cor, facção…"></label>
       ${st.aba !== 'ops' ? '<button class="btn peq" id="abrir-todos" style="align-self:end">Expandir todos</button><button class="btn peq" id="fechar-todos" style="align-self:end">Minimizar todos</button>' : ''}</div>`;
@@ -66,7 +66,7 @@ export async function render(el, rota) {
           ${porOp && pode ? `<button class="btn pri peq" data-ret-op="${x0.op_lote_id}" style="margin-left:8px">Retorno da OP</button>` : ''}
           ${porOp ? `<button class="btn peq" data-imp-op="${x0.op_lote_id}" style="margin-left:4px">🖨 / ✉ OP</button>` : ''}
           ${porOp && sup ? `<button class="btn peq perigo" data-canc-op="${x0.op_lote_id}" style="margin-left:4px">↩</button>` : ''}
-          ${!porOp && !concl && pode && tipo !== 'ESTAMPARIA' && itens.length > 1 ? `<button class="btn pri peq" data-fim-lote="${h(k)}" style="margin-left:8px">✔ Concluir lote todo</button>` : ''}</td></tr>
+          ${!porOp && !concl && pode && tipo !== 'ESTAMPARIA' && (itens.length > 1 || tipo === 'FINALIZAÇÃO') ? `<button class="btn pri peq" data-fim-lote="${h(k)}" style="margin-left:8px">${tipo === 'FINALIZAÇÃO' ? 'Enviar lote todo' : '✔ Concluir lote todo'}</button>` : ''}</td></tr>
         ${itens.map(x => `<tr data-do="${h(k)}" ${aberto(k) ? '' : 'hidden'}>
           ${sel ? `<td><input type="checkbox" data-mk="${x.id}" ${marcados.has(x.id) ? 'checked' : ''}></td>` : ''}
           <td class="forte">${h(x.sublote)}${porOp ? `<div class="muted peq">${h(x.produto)}</div>` : ''}</td><td>${h(x.cor)}</td><td>${h(x.tamanho)}</td><td class="n forte">${num(x.qtd)}</td>
@@ -74,7 +74,8 @@ export async function render(el, rota) {
           ${concl ? `<td class="n">${num(x.qtd_aprovada)}</td><td class="n">${num(x.qtd_conserto)}</td><td class="n">${num(x.qtd_perda)}</td><td>${x.destino ? chip(rotDestino(x.destino)) : '—'}</td>`
             : `<td>${h(x.responsavel || '')}</td>`}
           <td><div class="acoes">
-            ${pode && !x.fim && tipo !== 'ESTAMPARIA' ? `<button class="btn pri peq" data-fim="${x.id}">✔ Concluir</button>` : ''}
+            ${pode && !x.fim && tipo === 'INSPEÇÃO' ? `<button class="btn pri peq" data-fim="${x.id}">✔ Concluir</button>` : ''}
+            ${pode && !x.fim && tipo === 'FINALIZAÇÃO' ? `<button class="btn peq" data-env="${x.id}" data-dest="ESTAMPARIA">→ Estamparia</button><button class="btn pri peq" data-env="${x.id}" data-dest="ESTOQUE">→ Estoque</button>` : ''}
             ${sup && x.fim ? `<button class="btn peq perigo" data-est="${x.id}" title="Estornar conclusão">↩</button>` : ''}
           </div></td></tr>`).join('')}`;
       }).join('') || `<tr><td colspan="${ncol}" class="vazio">Nada por aqui.</td></tr>`}</tbody></table></div>`;
@@ -102,6 +103,13 @@ export async function render(el, rota) {
     if (m && await chamar(db, 'cancelar_op_estampa_lote', { p_op_id: b.dataset.cancOp, p_motivo: m })) { toast('OP desfeita.', 'ok'); render(el, rota); }
   });
   el.querySelectorAll('[data-fim]').forEach(b => b.onclick = () => concluir([acha(b.dataset.fim)], () => render(el, rota)));
+  el.querySelectorAll('[data-env]').forEach(b => b.onclick = async () => {
+    const x = acha(b.dataset.env), dest = b.dataset.dest;
+    const v = await formModal({ titulo: `${x.sublote} → ${DESTINOS[dest]}`, texto: `${h(x.cor)} ${h(x.tamanho)} · ${x.qtd} peças na revisão. O que não for enviado continua aqui.`, botao: 'Enviar',
+      campos: [{ k: 'qtd', r: 'Quantidade', tipo: 'number', valor: x.qtd, min: 1, max: x.qtd, req: true }, { k: 'obs', r: 'Observação' }],
+      validar: (v) => !(v.qtd >= 1 && v.qtd <= x.qtd) ? `Quantidade entre 1 e ${x.qtd}.` : null });
+    if (v && await chamar(db, 'retirar_da_etapa', { p_etapa_id: x.id, p_qtd: +v.qtd, p_destino: dest, p_obs: v.obs || null })) { toast(`${v.qtd} peça(s) → ${DESTINOS[dest]}.`, 'ok'); render(el, rota); }
+  });
   el.querySelectorAll('[data-fim-lote]').forEach(b => b.onclick = () => concluir(grupos.get(b.dataset.fimLote).filter(x => !x.fim), () => render(el, rota)));
   el.querySelectorAll('[data-est]').forEach(b => b.onclick = async () => {
     const x = acha(b.dataset.est);

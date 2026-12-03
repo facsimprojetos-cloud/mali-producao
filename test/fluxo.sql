@@ -52,7 +52,10 @@ select tipo, status, qtd from mali.v_etapas where origem_id = :'ee';
 select retorno_em is not null as op_retornou from mali.ops_estampa_lote;
 -- revisão e embalagem -> estoque
 select id as rv from mali.etapas where origem_id = :'ee' \gset
-select mali.concluir_etapa(:'rv', 3, 0, 0, 'ESTOQUE');
+-- revisão parcial: 1 peça para o estoque, 2 continuam; depois o resto
+select mali.retirar_da_etapa(:'rv', 1, 'ESTOQUE');
+select qtd, fim is null as aberta from mali.etapas where id = :'rv';
+select mali.retirar_da_etapa(:'rv', 2, 'ESTOQUE');
 select data_retorno is not null as finalizado from mali.envios where id = :'e1';
 -- produção interna
 select id as e2 from mali.envios where sublote_id = :'s2' \gset
