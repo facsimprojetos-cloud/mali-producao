@@ -314,3 +314,28 @@ tfoot tr.grupo td,tr.grupo td{background:#f1f5f9}
 #fs-status{margin-right:auto;color:var(--sub);font-size:.88rem}
 #fs-status.pendente{color:#9d174d}
 @media (max-width:860px){.fs-rodape{bottom:8px}.fs-tab select.inp{min-width:160px}}
+/* Folha de envio para a facção (1ª via) */
+.romaneio-facc{font-family:Georgia,'Times New Roman',serif;color:#222}
+.rf{padding:10mm 10mm;box-sizing:border-box;break-after:page;page-break-after:always}
+.rf:last-child{break-after:auto;page-break-after:auto}
+.rf-topo{display:flex;align-items:center;gap:6mm;margin-bottom:4mm}
+.rf-logo{background:#9a9a9a;color:#fff;font-family:Arial,sans-serif;font-weight:900;font-size:24pt;letter-spacing:2px;padding:3mm 6mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rf-logo span{font-size:18pt}
+.rf-tit{flex:1;text-align:center;font-family:Arial,sans-serif;font-size:16pt}
+.rf-qtd{border:1px solid #999;border-radius:3mm;padding:2mm 4mm;min-width:32mm;font-family:Arial,sans-serif}
+.rf-qtd small{display:block;font-size:7pt;color:#555}.rf-qtd b{font-size:18pt;font-weight:400}
+.romaneio-facc table{width:100%;border-collapse:collapse}
+.romaneio-facc th,.romaneio-facc td{position:static!important;text-transform:none!important;letter-spacing:0!important;border-bottom:0}
+.rf-cab th,.rf-av th{background:#5f5f5f!important;color:#fff!important;font-family:Arial,sans-serif;font-size:9pt!important;font-weight:700;padding:1.2mm 2mm;text-align:center;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rf-cab td,.rf-av td{text-align:center;font-size:10pt!important;padding:1.5mm 2mm;color:#222}
+.rf-cab{border-bottom:3px solid #5f5f5f;margin-bottom:3mm}
+.rf-grade th{background:none!important;color:#222!important;font-family:Georgia,serif;font-size:9pt!important;font-weight:400;text-align:right;padding:1.5mm 2mm;border-bottom:1px solid #222!important}
+.rf-grade th.e,.rf-grade td.e{text-align:left}
+.rf-grade td{text-align:right;font-size:9.5pt!important;padding:3mm 2mm;border-bottom:1px solid #ddd!important;border-left:1px solid #eee}
+.rf-grade td.e{border-left:0;border-right:1px solid #222}
+.rf-grade .tg{border-left:1px solid #222!important;font-weight:700}
+.rf-grade tfoot td{font-weight:700;border-top:1.5px solid #222;border-bottom:0!important;padding:2mm}
+.rf-av{margin-top:3mm}
+.rf-obs{font-size:9pt;margin-top:3mm}
+.rf-assin{display:flex;gap:20mm;margin-top:18mm;font-family:Arial,sans-serif;font-size:9pt}
+.rf-assin div{flex:1;border-top:1px solid #000;text-align:center;padding-top:2mm}

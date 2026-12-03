@@ -1,29 +1,51 @@
 import { db } from './app.js';
-import { EMPRESA } from './config.js';
-import { h, num, moeda, data, dataHora, ler, imprimirHtml } from './util.js';
+import { h, num, data, ler, imprimirHtml } from './util.js';
 
-// Imprime o romaneio (A4) de uma remessa, com os aviamentos enviados
+// Folha de envio para a facção ("1ª VIA - FACÇÃO"), no modelo do painel antigo:
+// cabeçalho (facção, lote cupom, produto, datas, qtd) + grade cor × tamanho + aviamentos.
+// Uma folha por lote/produto da remessa.
 export async function imprimirRomaneio(remessaId) {
   const [rem] = await ler(db.from('v_remessas').select('*').eq('id', remessaId));
-  const itens = await ler(db.from('v_envios').select('*').eq('remessa_id', remessaId).order('lote'));
+  const itens = await ler(db.from('v_envios').select('*').eq('remessa_id', remessaId));
   if (!rem) return;
-  const av = [['Viés', rem.vies], ['Fio', rem.fio], ['Linha', rem.linha], ['Elástico', rem.elastico], ['Alça', rem.alca], ['Etiqueta', rem.etiqueta]].filter(x => x[1] != null);
-  const linhas = itens.map(e => `<tr>
-    <td>${h(e.lote)}</td><td>${h(e.produto)}</td><td>${h(e.cor)}</td><td>${h(e.tamanho)}</td>
-    <td style="text-align:right">${num(e.qtd)}</td><td style="text-align:right">${moeda(e.valor_unit)}</td>
-    <td style="text-align:right">${moeda(e.qtd * e.valor_unit)}</td></tr>`).join('');
-  imprimirHtml(`<div class="romaneio">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start">
-      <div><h1>${h(EMPRESA)} — ROMANEIO DE ENVIO Nº ${h(rem.numero)}</h1>
-        <div>Facção: <b>${h(rem.faccao)}</b>${rem.telefone ? ` · ${h(rem.telefone)}` : ''}</div>${rem.endereco ? `<div>${h(rem.endereco)}</div>` : ''}</div>
-      <div style="text-align:right">Envio: <b>${dataHora(rem.data)}</b><br>Previsão de retorno: <b>${data(rem.previsao)}</b></div>
-    </div>
-    <table><thead><tr><th>Sublote</th><th>Produto</th><th>Cor</th><th>Tam.</th><th>Qtd</th><th>R$ unit.</th><th>Total</th></tr></thead>
-      <tbody>${linhas}</tbody>
-      <tfoot><tr><th colspan="4" style="text-align:right">Totais</th><th style="text-align:right">${num(rem.qtd_total)}</th><th></th><th style="text-align:right">${moeda(rem.valor_total)}</th></tr></tfoot>
-    </table>
-    ${av.length ? `<p><b>Aviamentos enviados:</b> ${av.map(([n, v]) => `${n}: ${num(v, 2)}`).join(' · ')}</p>` : ''}
-    ${rem.obs ? `<p>Obs.: ${h(rem.obs)}</p>` : ''}
-    <div class="assin"><div>Responsável pelo envio</div><div>Facção (recebido em ___/___/____)</div></div>
-  </div>`);
+
+  const blocos = new Map(); // lote cupom + produto
+  itens.forEach(e => {
+    const lote = String(e.lote || '').split('.')[0];
+    const k = lote + '|' + e.produto;
+    if (!blocos.has(k)) blocos.set(k, { lote, produto: e.produto, itens: [] });
+    blocos.get(k).itens.push(e);
+  });
+
+  const av = [['VIÉS', rem.vies], ['LINHA', rem.linha], ['ALÇA', rem.alca], ['ETIQUETA', rem.etiqueta], ['ELÁSTICO', rem.elastico]];
+  if (rem.fio != null) av.push(['FIO', rem.fio]);
+  const vAv = (v) => (v == null || +v === 0) ? '-' : num(v, Number.isInteger(+v) ? 0 : 2);
+
+  const folha = (b) => {
+    const tams = [...new Map(b.itens.map(e => [e.tamanho, e.tamanho_ordem ?? 0])).entries()].sort((a, c) => a[1] - c[1]).map(x => x[0]);
+    const cores = [...new Set(b.itens.map(e => e.cor))];
+    const q = (cor, t) => b.itens.filter(e => e.cor === cor && e.tamanho === t).reduce((a, e) => a + e.qtd, 0);
+    const totCor = (cor) => tams.reduce((a, t) => a + q(cor, t), 0);
+    const totTam = (t) => cores.reduce((a, c) => a + q(c, t), 0);
+    cores.sort((a, c) => totCor(c) - totCor(a));
+    const total = cores.reduce((a, c) => a + totCor(c), 0);
+    return `<div class="rf">
+      <div class="rf-topo">
+        <div class="rf-logo">MALI <span>▷</span></div>
+        <div class="rf-tit">1ª VIA - FACÇÃO</div>
+        <div class="rf-qtd"><small>QTD</small><b>${num(total)}</b></div>
+      </div>
+      <table class="rf-cab"><thead><tr><th>Facção</th><th>LOTE CUPOM</th><th>PRODUTO</th><th>Data de Envio</th><th>Previsão</th><th>QTD</th></tr></thead>
+        <tbody><tr><td>${h(rem.faccao)}</td><td>${h(b.lote)}</td><td>${h(b.produto)}</td><td>${data(rem.data)}</td><td>${data(rem.previsao)}</td><td>${num(total)}</td></tr></tbody></table>
+      <table class="rf-grade"><thead><tr><th class="e">COR.</th>${tams.map(t => `<th>${h(t)}</th>`).join('')}<th class="tg">Total geral</th></tr></thead>
+        <tbody>${cores.map(c => `<tr><td class="e">${h(c)}</td>${tams.map(t => `<td>${q(c, t) ? num(q(c, t)) : '-'}</td>`).join('')}<td class="tg">${num(totCor(c))}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td class="e">Total geral</td>${tams.map(t => `<td>${num(totTam(t))}</td>`).join('')}<td class="tg">${num(total)}</td></tr></tfoot></table>
+      <table class="rf-av"><thead><tr>${av.map(([n]) => `<th>${n}</th>`).join('')}</tr></thead>
+        <tbody><tr>${av.map(([, v]) => `<td>${vAv(v)}</td>`).join('')}</tr></tbody></table>
+      ${rem.obs ? `<p class="rf-obs">Obs.: ${h(rem.obs)}</p>` : ''}
+      <div class="rf-assin"><div>Responsável pelo envio</div><div>Facção — recebido em ___/___/____</div></div>
+    </div>`;
+  };
+
+  imprimirHtml(`<div class="romaneio-facc">${[...blocos.values()].map(folha).join('')}</div>`);
 }
