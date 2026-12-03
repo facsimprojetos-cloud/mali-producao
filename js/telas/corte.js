@@ -1,6 +1,6 @@
 import { db, tem } from '../app.js';
 import { EMPRESA } from '../config.js';
-import { h, num, data, chip, modal, confirmar, chamar, ler, cadastros, opcoes, toast, imprimirEtiquetas, pedirTexto, contem } from '../util.js';
+import { h, num, data, chip, modal, confirmar, chamar, ler, cadastros, opcoes, toast, imprimirEtiquetasVolume, pedirTexto, contem } from '../util.js';
 
 const COR_STATUS = { 'Programado': 'alerta', 'Cortado': 'ok', 'Cancelado': 'erro' };
 let filtro = 'Programado';
@@ -33,10 +33,7 @@ export async function render(el) {
     if (ac === 'duplicar') formCorte(cad, { ...c, id: null, pedido_id: null }, () => render(el));
     if (ac === 'confirmar') telaConfirmar(c, () => render(el));
     if (ac === 'sublotes') verSublotes(c);
-    if (ac === 'etiquetas') {
-      const { data: r } = await db.from('cortes').select('etiquetas').eq('id', c.id).single();
-      if (r?.etiquetas?.length) imprimirEtiquetas(r.etiquetas, EMPRESA); else toast('Sem etiquetas salvas.', 'erro');
-    }
+    if (ac === 'etiquetas') await etiquetasVolume(c);
     if (ac === 'estornar') {
       const m = await pedirTexto(`Estornar corte do lote ${c.lote}`, 'Os sublotes e etiquetas serão apagados e o pedido volta para <b>Programado</b>. Só é possível se nada foi enviado para facção.', { botao: 'Estornar corte' });
       if (m && await chamar(db, 'estornar_corte', { p_corte_id: c.id, p_motivo: m })) { toast('Corte estornado.', 'ok'); render(el); }
@@ -72,6 +69,15 @@ function cartao(c, pode, sup) {
       ${sup && c.status === 'Cortado' ? `<button class="btn peq perigo" data-acao="estornar" data-id="${c.id}">↩ Estornar</button>` : ''}
       ${sup && c.status !== 'Cortado' ? `<button class="btn peq perigo" data-acao="excluir" data-id="${c.id}">🗑 Excluir</button>` : ''}
     </div></div>`;
+}
+
+// Etiqueta de volume: uma por tamanho, somando as cores do lote
+async function etiquetasVolume(c) {
+  const subs = await ler(db.from('v_sublotes').select('tamanho, tamanho_ordem, qtd_cortada').eq('corte_id', c.id));
+  if (!subs.length) return toast('Este corte ainda não tem sublotes.', 'erro');
+  const porTam = new Map();
+  subs.forEach(s => { const x = porTam.get(s.tamanho) || { tamanho: s.tamanho, ordem: s.tamanho_ordem, qtd: 0 }; x.qtd += s.qtd_cortada; porTam.set(s.tamanho, x); });
+  imprimirEtiquetasVolume(c.lote, c.produto, [...porTam.values()].sort((a, b) => a.ordem - b.ordem));
 }
 
 async function verSublotes(c) {
@@ -182,7 +188,7 @@ function telaConfirmar(c, depois) {
         const r = await chamar(db, 'confirmar_corte', { p_corte_id: c.id, p_ajustes: ajustes });
         if (!r) return false;
         toast(r.mensagem, 'ok'); depois();
-        if (r.etiquetas?.length && await confirmar('Etiquetas', `${r.etiquetas.length} etiquetas prontas. Imprimir agora?`, 'Imprimir')) imprimirEtiquetas(r.etiquetas, EMPRESA);
+        if (await confirmar('Etiquetas', 'Corte gravado. Imprimir as etiquetas de volume agora?', 'Imprimir')) await etiquetasVolume(c);
       }
     }]
   });

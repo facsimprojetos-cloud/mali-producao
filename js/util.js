@@ -173,6 +173,33 @@ export function imprimirEtiquetas(etiquetas, empresa) {
   setTimeout(() => window.print(), 300);
 }
 
+// Etiqueta de volume do corte (igual à planilha "ETIQUETA VOLUME MALI CORTE"):
+// uma por tamanho (soma das cores), QR = lote + tamanho, facção em branco;
+// depois duas etiquetas de RETORNO PARCIAL por tamanho. Folha A4, duas por linha.
+export function imprimirEtiquetasVolume(lote, produto, tamanhos) {
+  const hoje = new Date().toLocaleDateString('pt-BR');
+  const linha = (rot, val) => `<tr><th>${rot}</th><td>${val}</td></tr>`;
+  const etq = (t, parcial) => `
+    <div class="ev">
+      ${parcial ? '<div class="ev-tit">RETORNO PARCIAL</div>' : ''}
+      <div class="ev-corpo">
+        <div class="ev-qr">${qrSvg(lote + t.tamanho)}</div>
+        <table>
+          ${linha('DATA', parcial ? '' : h(hoje))}
+          ${linha('LOTE ENVIO', h(lote))}
+          ${linha('PRODUTO', h(produto))}
+          ${linha('TAMANHO', h(t.tamanho))}
+          ${linha('QTD', parcial ? '' : h(t.qtd))}
+          ${linha('FACÇÃO', '')}
+        </table>
+      </div>
+    </div>`;
+  const area = document.getElementById('impressao');
+  area.className = 'modo-volume';
+  area.innerHTML = `<div class="ev-folha">${tamanhos.map(t => etq(t, false)).join('')}${tamanhos.flatMap(t => [etq(t, true), etq(t, true)]).join('')}</div>`;
+  setTimeout(() => window.print(), 300);
+}
+
 export function imprimirHtml(html) {
   const area = document.getElementById('impressao');
   area.className = '';
