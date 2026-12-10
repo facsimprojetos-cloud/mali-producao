@@ -418,6 +418,7 @@ a.bi-barra:hover{background:#f8fafc}
 body.kb-cheia .lateral,body.kb-cheia .topo-mobile,body.kb-cheia .conteudo>.cab,body.kb-cheia #bi-abas{display:none!important}
 body.kb-cheia .conteudo{padding:12px 16px 8px;max-width:none}
 body.kb-cheia .kb-topo{margin-top:0}
-body.kb-cheia .kb-quadro{grid-auto-flow:row;grid-template-columns:repeat(8,minmax(160px,1fr));gap:10px}
+body.kb-cheia .kb-quadro{grid-auto-flow:row;grid-template-columns:repeat(8,minmax(140px,1fr));gap:8px}
+.kb-card .chip{white-space:normal}
 body.kb-cheia .kb-card{padding:9px}body.kb-cheia .kb-qtd{font-size:1.2rem}
 body.kb-cheia .kb-col{max-height:calc(100vh - 170px)}
