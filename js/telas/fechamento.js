@@ -5,6 +5,7 @@ import { h, num, moeda, data, chip, modal, chamar, ler, cadastros, opcoes, toast
 let aba = 'abertos';
 let fFac = '';
 const marcados = new Set();   // 'r:<id>' retorno · 'c:<id>' conserto
+const audAbertos = new Set();  // grupos abertos na auditoria: 'f:<facção>' e 'l:<facção>|<lote>'
 
 export async function render(el) {
   const pode = tem('financeiro');
@@ -123,17 +124,19 @@ async function renderAuditoria(alvo, el, cad) {
   const cols = pode ? 10 : 9;
   const linhas = [...porFac.entries()].sort((a, b) => a[1].nome.localeCompare(b[1].nome)).map(([fid, f]) => {
     const todos = [...f.lotes.values()].flat(), pecasF = todos.reduce((a, r) => a + r.qtd, 0);
-    return `<tr class="grupo"><td colspan="${cols}" style="background:#e5e7eb">${pode ? `<input type="checkbox" data-selfac="${fid}" title="Selecionar a facção inteira"> ` : ''}<b>${h(f.nome)}</b>${f.interna ? ' ' + chip('Interna', 'info') : ''}
+    const fAb = audAbertos.has('f:' + fid);
+    return `<tr class="grupo" data-abre="f:${fid}" style="cursor:pointer"><td colspan="${cols}" style="background:#e5e7eb">${pode ? `<input type="checkbox" data-selfac="${fid}" title="Selecionar a facção inteira"> ` : ''}<span data-seta>${fAb ? '▾' : '▸'}</span> <b>${h(f.nome)}</b>${f.interna ? ' ' + chip('Interna', 'info') : ''}
         · ${f.lotes.size} lote(s), ${todos.length} retorno(s), ${num(pecasF)} peças</td></tr>` +
       [...f.lotes.entries()].sort((a, b) => cmpLote(a[0], b[0])).map(([lote, rs]) => {
         rs.sort((x, y) => numSub(x) - numSub(y));
         const r0 = rs[0], g = fid + '|' + lote, sg = sugestao(r0.produto_id, fid), pecas = rs.reduce((a, r) => a + r.qtd, 0);
         const prods = [...new Set(rs.map(r => r.produto))].join(', ');
-        return `<tr class="grupo"><td colspan="${pode ? 8 : 7}" style="padding-left:24px">${pode ? `<input type="checkbox" data-sellote="${h(g)}" data-fac="${fid}" title="Selecionar o lote"> ` : ''}Lote <b>${h(lote)}</b> · ${h(prods)} · ${rs.length} sublote(s), ${num(pecas)} peças
+        const lAb = audAbertos.has('l:' + g);
+        return `<tr class="grupo" data-abre="l:${h(g)}" data-pfac="${fid}" style="cursor:pointer;${fAb ? '' : 'display:none'}"><td colspan="${pode ? 8 : 7}" style="padding-left:24px">${pode ? `<input type="checkbox" data-sellote="${h(g)}" data-fac="${fid}" title="Selecionar o lote"> ` : ''}<span data-seta>${lAb ? '▾' : '▸'}</span> Lote <b>${h(lote)}</b> · ${h(prods)} · ${rs.length} sublote(s), ${num(pecas)} peças
             ${sg ? `<span class="muted peq"> · sugestão ${moeda(sg.v)} (${sg.de})</span>` : ''}</td>
           ${pode ? `<td colspan="2"><div class="acoes"><input class="inp num" type="number" min="0" step="0.01" placeholder="R$ p/ todos" data-todos="${h(g)}" value="${sg ? sg.v : ''}" style="width:100px">
             <button class="btn peq" data-aplicar="${h(g)}">Aplicar</button></div></td>` : '<td colspan="2"></td>'}</tr>` +
-          rs.map(r => `<tr data-g="${h(g)}">${pode ? `<td><input type="checkbox" data-sel="${r.id}" data-fac="${fid}" data-lote="${h(g)}"></td>` : ''}<td>${data(r.data_retorno)}</td><td>${h(r.lote)}</td><td>${h(r.produto)}</td><td>${h(r.cor)}</td><td>${h(r.tamanho)}</td>
+          rs.map(r => `<tr data-g="${h(g)}" data-pfac="${fid}" style="${fAb && lAb ? '' : 'display:none'}">${pode ? `<td><input type="checkbox" data-sel="${r.id}" data-fac="${fid}" data-lote="${h(g)}"></td>` : ''}<td>${data(r.data_retorno)}</td><td>${h(r.lote)}</td><td>${h(r.produto)}</td><td>${h(r.cor)}</td><td>${h(r.tamanho)}</td>
             <td class="n">${num(r.qtd)}</td><td class="peq">${h(r.obs || '')}</td>
             <td class="n">${pode ? `<input class="inp num" type="number" min="0" step="0.01" data-val="${r.id}" data-q="${r.qtd}" value="${sg && sg.cad ? sg.v.toFixed(2) : ''}" style="width:90px">` : moeda(0)}</td>
             <td class="n forte" data-tot="${r.id}">—</td></tr>`).join('');
@@ -141,6 +144,7 @@ async function renderAuditoria(alvo, el, cad) {
   }).join('');
   alvo.innerHTML = `
     <div class="aviso-box">Retornos registrados com valor por peça <b>R$ 0,00</b> (a facção estava sem valor cadastrado para o produto). Eles só entram em <b>A pagar</b> depois que o valor for informado aqui. Onde a facção já tem valor em <b>Valores por Facção</b>, a linha vem preenchida: confira e clique em Salvar valores.</div>
+    <div class="acoes" style="margin:8px 0"><button class="btn peq" id="abrir-tudo">Expandir tudo</button><button class="btn peq" id="fechar-tudo">Recolher tudo</button></div>
     <div class="tabela-wrap"><table><thead><tr>${pode ? '<th><input type="checkbox" id="todos-aud"></th>' : ''}<th>Data</th><th>Sublote</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Peças</th><th>Obs.</th><th class="n">R$ peça</th><th class="n">Valor</th></tr></thead>
     <tbody>${linhas}</tbody></table></div>
     ${pode ? `<div class="card" style="margin-top:12px;position:sticky;bottom:0;z-index:5;box-shadow:0 -4px 12px rgba(0,0,0,.08)"><div class="grade g2">
@@ -150,6 +154,21 @@ async function renderAuditoria(alvo, el, cad) {
         <button class="btn" id="sem-pag">Selecionados: sem pagamento</button>
         <button class="btn pri" id="salvar-aud">Salvar valores</button></div>
       <p class="muted peq" style="margin-top:6px">Com sublotes marcados, <b>Salvar valores</b> grava só os marcados; sem nenhum marcado, grava todas as linhas que têm valor.</p></div>` : '<p class="muted">Somente o financeiro informa valores.</p>'}`;
+  // abrir/fechar grupos (facção → lotes → sublotes) sem recarregar, para não perder valores digitados
+  const mostrar = () => {
+    alvo.querySelectorAll('[data-abre]').forEach(tr => { tr.querySelector('[data-seta]').textContent = audAbertos.has(tr.dataset.abre) ? '▾' : '▸'; });
+    alvo.querySelectorAll('tr[data-pfac]').forEach(tr => {
+      const fAb = audAbertos.has('f:' + tr.dataset.pfac);
+      const lAb = tr.dataset.g ? audAbertos.has('l:' + tr.dataset.g) : true;
+      tr.style.display = fAb && lAb ? '' : 'none';
+    });
+  };
+  alvo.querySelectorAll('[data-abre]').forEach(tr => tr.addEventListener('click', (e) => {
+    if (e.target.closest('input,button,select,label')) return;
+    const k = tr.dataset.abre; audAbertos.has(k) ? audAbertos.delete(k) : audAbertos.add(k); mostrar();
+  }));
+  alvo.querySelector('#abrir-tudo').onclick = () => { alvo.querySelectorAll('[data-abre]').forEach(tr => audAbertos.add(tr.dataset.abre)); mostrar(); };
+  alvo.querySelector('#fechar-tudo').onclick = () => { audAbertos.clear(); mostrar(); };
   if (!pode) return;
   const atualizar = () => {
     let t = 0, n = 0;
