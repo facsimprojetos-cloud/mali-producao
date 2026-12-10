@@ -102,7 +102,7 @@ async function renderAuditoria(alvo, el, cad) {
   const vf = await ler(db.from('faccao_valores').select('faccao_id, produto_id, valor').in('produto_id', prods).gt('valor', 0));
   const sugestao = (pid, fid) => {
     const c = vf.find(x => x.produto_id === pid && x.faccao_id === fid);
-    if (c) return { v: Number(c.valor), de: 'cadastro de valores da facção' };
+    if (c) return { v: Number(c.valor), de: 'Valores por Facção', cad: true };
     const p = cad.produtos.find(x => x.id === pid);
     if (p && Number(p.valor_faccao) > 0) return { v: Number(p.valor_faccao), de: 'padrão do produto' };
     const u = hist.find(x => x.produto_id === pid);
@@ -118,11 +118,11 @@ async function renderAuditoria(alvo, el, cad) {
         <button class="btn peq" data-aplicar="${r0.faccao_id}|${r0.produto_id}">Aplicar</button></div></td>` : '<td colspan="2"></td>'}</tr>` +
       rs.map(r => `<tr data-g="${r.faccao_id}|${r.produto_id}">${pode ? `<td><input type="checkbox" data-sel="${r.id}"></td>` : ''}<td>${data(r.data_retorno)}</td><td>${h(r.lote)}</td><td>${h(r.produto)}</td><td>${h(r.cor)}</td><td>${h(r.tamanho)}</td>
         <td class="n">${num(r.qtd)}</td><td class="peq">${h(r.obs || '')}</td>
-        <td class="n">${pode ? `<input class="inp num" type="number" min="0" step="0.01" data-val="${r.id}" data-q="${r.qtd}" style="width:90px">` : moeda(0)}</td>
+        <td class="n">${pode ? `<input class="inp num" type="number" min="0" step="0.01" data-val="${r.id}" data-q="${r.qtd}" value="${sg && sg.cad ? sg.v.toFixed(2) : ''}" style="width:90px">` : moeda(0)}</td>
         <td class="n forte" data-tot="${r.id}">—</td></tr>`).join('');
   }).join('');
   alvo.innerHTML = `
-    <div class="aviso-box">Retornos registrados com valor por peça <b>R$ 0,00</b> (a facção estava sem valor cadastrado para o produto). Eles só entram em <b>A pagar</b> depois que o valor for informado aqui.</div>
+    <div class="aviso-box">Retornos registrados com valor por peça <b>R$ 0,00</b> (a facção estava sem valor cadastrado para o produto). Eles só entram em <b>A pagar</b> depois que o valor for informado aqui. Onde a facção já tem valor em <b>Valores por Facção</b>, a linha vem preenchida: confira e clique em Salvar valores.</div>
     <div class="tabela-wrap"><table><thead><tr>${pode ? '<th><input type="checkbox" id="todos-aud"></th>' : ''}<th>Data</th><th>Sublote</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Peças</th><th>Obs.</th><th class="n">R$ peça</th><th class="n">Valor</th></tr></thead>
     <tbody>${linhas}</tbody></table></div>
     ${pode ? `<div class="card" style="margin-top:12px"><div class="grade g2">
