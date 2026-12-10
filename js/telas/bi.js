@@ -1,6 +1,6 @@
 // BI e Rastreabilidade: fluxo do período, onde está a produção agora, facções, gargalos e rastreio de lote (corte → expedição)
 import { db } from '../app.js';
-import { h, num, data, dataHora, chip, chamar, toast } from '../util.js';
+import { h, num, data, dataHora, chip, chamar, toast, cadastros } from '../util.js';
 
 let aba = 'geral';
 let periodo = '30';
@@ -24,9 +24,9 @@ export async function render(el) {
   const [a, b] = intervalo();
   el.innerHTML = `
     <div class="cab"><div><h1>BI e Rastreabilidade</h1><p>Da mesa de corte à expedição: o que passou por cada etapa, onde está cada peça agora e quanto tempo leva.</p></div></div>
-    <div class="abas" id="bi-abas">${[['geral', '📊 Visão geral'], ['rastreio', '🔎 Rastrear lote'], ['faccoes', '🧵 Facções'], ['gargalos', '⏳ Gargalos']]
+    <div class="abas" id="bi-abas">${[['geral', '📊 Visão geral'], ['kanban', '🗂️ Kanban'], ['rastreio', '🔎 Rastrear lote'], ['faccoes', '🧵 Facções'], ['gargalos', '⏳ Gargalos']]
       .map(([k, t]) => `<button data-aba="${k}" class="${aba === k ? 'ativo' : ''}">${t}</button>`).join('')}</div>
-    ${aba === 'rastreio' ? '' : `<div class="filtros bi-filtros">
+    ${aba === 'rastreio' || aba === 'kanban' ? '' : `<div class="filtros bi-filtros">
       <label class="campo">Período<select id="per">${[['7', 'Últimos 7 dias'], ['30', 'Últimos 30 dias'], ['90', 'Últimos 90 dias'], ['mes', 'Mês atual'], ['livre', 'Escolher datas']]
         .map(([v, t]) => `<option value="${v}" ${periodo === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       ${periodo === 'livre' ? `<label class="campo">De<input type="date" id="ini" value="${a}"></label><label class="campo">Até<input type="date" id="fim" value="${b}"></label>` : ''}
@@ -38,6 +38,7 @@ export async function render(el) {
   el.querySelector('#fim')?.addEventListener('change', (e) => { fim = e.target.value; render(el); });
   const corpo = el.querySelector('#bi-corpo');
   if (aba === 'rastreio') return rastreio(corpo, el);
+  if (aba === 'kanban') return kanban(corpo, el);
   const r = await chamar(db, 'bi_resumo', { p_ini: a, p_fim: b });
   if (!r) { corpo.innerHTML = '<div class="card vazio">Não foi possível carregar o BI.</div>'; return; }
   if (aba === 'geral') geral(corpo, r);
@@ -225,4 +226,147 @@ function baixarCsv(nome, cab, linhas) {
   a.download = `${nome}-${hojeISO()}.csv`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   toast('Arquivo gerado.', 'ok');
+}
+
+// ---------- Kanban ----------
+// Uma coluna por etapa; cartões por produto/cor (planejamento) ou por lote (o que está onde)
+const COLUNAS = [
+  ['PROGRAMADO', 'Corte programado', '✂️'], ['AGUARDANDO_ENVIO', 'Aguardando envio', '📦'], ['FACCAO', 'Na facção', '🧵'],
+  ['CONSERTO', 'Em conserto', '🛠️'], ['INSPECAO', 'Inspeção', '🔍'], ['ESTAMPARIA', 'Estamparia', '🎨'],
+  ['REVISAO', 'Revisão e Embalagem', '🪡'], ['ESTOQUE', 'Estoque', '🏬'],
+];
+const EM_PROCESSO = ['AGUARDANDO_ENVIO', 'FACCAO', 'CONSERTO', 'INSPECAO', 'ESTAMPARIA', 'REVISAO'];
+const kb = { modo: 'produto', fac: '', prod: '', cor: '', idade: '', q: '', porCor: true, dados: null, em: 0 };
+
+async function kanban(el, raiz) {
+  if (!kb.dados || Date.now() - kb.em > 60000) {
+    el.innerHTML = '<div class="vazio"><div class="spinner" style="margin:auto"></div></div>';
+    const [cad, linhas] = await Promise.all([cadastros(db), chamar(db, 'bi_kanban', {})]);
+    if (!linhas) { el.innerHTML = '<div class="card vazio">Não foi possível carregar o Kanban.</div>'; return; }
+    const P = new Map(cad.produtos.map(x => [x.id, x])), C = new Map(cad.cores.map(x => [x.id, x])), T = new Map(cad.tamanhos.map(x => [x.id, x])), F = new Map(cad.faccoes.map(x => [x.id, x]));
+    const hoje = hojeISO();
+    kb.dados = linhas.map(([st, lote, sub, p, c, t, f, qtd, desde, prev, op]) => ({
+      st, lote, sub, qtd, desde, prev, op, produto_id: p, cor_id: c, fac_id: f,
+      produto: P.get(p)?.nome || '?', codigo: P.get(p)?.codigo || '', cor: C.get(c)?.nome || '?', tam: T.get(t)?.nome || '?', tamOrd: T.get(t)?.ordem ?? 99,
+      faccao: f ? (F.get(f)?.nome || '?') : '', dias: desde ? Math.round((new Date(hoje) - new Date(desde)) / 86400000) : 0,
+      atrasado: !!(prev && prev < hoje && (st === 'FACCAO' || st === 'ESTAMPARIA')),
+    }));
+    kb.em = Date.now();
+  }
+  const D = kb.dados;
+  const uniq = (arr) => [...new Set(arr.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const facs = uniq(D.map(x => x.faccao)), prods = uniq(D.map(x => x.produto)), cores = uniq(D.filter(x => !kb.prod || x.produto === kb.prod).map(x => x.cor));
+  const q = kb.q.trim().toUpperCase();
+  const F = D.filter(x => (!kb.fac || x.faccao === kb.fac) && (!kb.prod || x.produto === kb.prod) && (!kb.cor || x.cor === kb.cor)
+    && (!kb.idade || x.st === 'ESTOQUE' || x.dias <= Number(kb.idade))
+    && (!q || `${x.lote || ''} ${x.sub || ''} ${x.produto} ${x.codigo} ${x.cor} ${x.faccao}`.toUpperCase().includes(q)));
+  const tot = (st) => F.filter(x => x.st === st).reduce((s, x) => s + x.qtd, 0);
+  const sel = (id, rot, val, opcoes, todos = 'Todos') => `<label class="campo">${rot}<select id="${id}"><option value="">${todos}</option>${opcoes.map(o => `<option ${o === val ? 'selected' : ''}>${h(o)}</option>`).join('')}</select></label>`;
+  el.innerHTML = `
+    <div class="kb-topo">
+      <div class="abas kb-modo">${[['produto', 'Por produto'], ['lote', 'Por lote'], ['matriz', 'Tabela por produto']].map(([k, t]) => `<button data-modo="${k}" class="${kb.modo === k ? 'ativo' : ''}">${t}</button>`).join('')}</div>
+      <div class="kb-resumo"><span>Em processo <b>${num(EM_PROCESSO.reduce((s, st) => s + tot(st), 0))}</b></span><span>Na rua (facção + conserto) <b>${num(tot('FACCAO') + tot('CONSERTO'))}</b></span><span>Estoque <b>${num(tot('ESTOQUE'))}</b></span>
+        <button class="btn peq" id="kb-atualizar" title="Recarregar">↻</button></div>
+    </div>
+    <div class="filtros kb-filtros">
+      <label class="campo kb-q">Buscar<input id="kb-q" value="${h(kb.q)}" placeholder="Lote, sublote, produto, cor, facção…"></label>
+      ${sel('kb-fac', 'Facção', kb.fac, facs, 'Todas')}${sel('kb-prod', 'Produto', kb.prod, prods)}${sel('kb-cor', 'Cor', kb.cor, cores, 'Todas')}
+      <label class="campo">Idade<select id="kb-idade">${[['', 'Tudo'], ['30', 'Até 30 dias'], ['60', 'Até 60 dias'], ['90', 'Até 90 dias'], ['180', 'Até 180 dias']].map(([v, t]) => `<option value="${v}" ${kb.idade === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      ${kb.modo !== 'lote' ? `<label class="peq kb-chk"><input type="checkbox" id="kb-porcor" ${kb.porCor ? 'checked' : ''}> separar por cor</label>` : ''}
+      ${kb.fac || kb.prod || kb.cor || kb.idade || kb.q ? '<button class="btn peq" id="kb-limpar">Limpar filtros</button>' : ''}
+    </div>
+    ${kb.fac ? '<p class="muted peq" style="margin:-4px 0 8px">Com facção escolhida aparecem só as peças ligadas a ela (na facção, em conserto e nas etapas depois do retorno dela).</p>' : ''}
+    <div id="kb-corpo"></div>`;
+  const corpo = el.querySelector('#kb-corpo');
+  if (kb.modo === 'matriz') matriz(corpo, F); else quadro(corpo, F, raiz);
+  const re = () => kanban(el, raiz);
+  el.querySelectorAll('[data-modo]').forEach(b => b.onclick = () => { kb.modo = b.dataset.modo; re(); });
+  const liga = (id, k, f = (v) => v) => el.querySelector('#' + id)?.addEventListener('change', (e) => { kb[k] = f(e.target.value, e.target); if (k === 'prod') kb.cor = ''; re(); });
+  liga('kb-fac', 'fac'); liga('kb-prod', 'prod'); liga('kb-cor', 'cor'); liga('kb-idade', 'idade'); liga('kb-porcor', 'porCor', (_, t) => t.checked);
+  let tq = null; el.querySelector('#kb-q').addEventListener('input', (e) => { clearTimeout(tq); tq = setTimeout(() => { kb.q = e.target.value; re(); setTimeout(() => { const i = el.querySelector('#kb-q'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); }, 0); }, 300); });
+  el.querySelector('#kb-limpar')?.addEventListener('click', () => { Object.assign(kb, { fac: '', prod: '', cor: '', idade: '', q: '' }); re(); });
+  el.querySelector('#kb-atualizar').onclick = () => { kb.dados = null; re(); };
+}
+
+// agrupa itens por chave, somando grade por tamanho, lotes, facções, idade e atraso
+function agrupar(itens, chave) {
+  const g = new Map();
+  for (const x of itens) {
+    const k = chave(x);
+    let c = g.get(k);
+    if (!c) { c = { k, x, qtd: 0, grade: new Map(), lotes: new Map(), facs: new Map(), cores: new Map(), dias: 0, atraso: 0, ops: new Set() }; g.set(k, c); }
+    c.qtd += x.qtd; c.dias = Math.max(c.dias, x.dias); if (x.atrasado) c.atraso += x.qtd; if (x.op) c.ops.add(x.op);
+    c.grade.set(x.tam, { q: (c.grade.get(x.tam)?.q || 0) + x.qtd, o: x.tamOrd });
+    if (x.lote) c.lotes.set(x.lote, (c.lotes.get(x.lote) || 0) + x.qtd);
+    if (x.faccao) c.facs.set(x.faccao, (c.facs.get(x.faccao) || 0) + x.qtd);
+    c.cores.set(x.cor, (c.cores.get(x.cor) || 0) + x.qtd);
+  }
+  return [...g.values()];
+}
+const gradeTxt = (c) => [...c.grade.entries()].sort((a, b) => a[1].o - b[1].o).map(([t, v]) => `<span><i>${h(t)}</i>${num(v.q)}</span>`).join('');
+const topo = (m, n = 3) => [...m.entries()].sort((a, b) => b[1] - a[1]);
+
+function quadro(el, F, raiz) {
+  const porLote = kb.modo === 'lote';
+  const chave = porLote ? (x) => `${x.lote || 'Estoque'}|${x.produto}${x.st === 'ESTOQUE' && kb.porCor ? '|' + x.cor : ''}`
+    : (x) => kb.porCor ? `${x.produto}|${x.cor}` : x.produto;
+  el.innerHTML = `<div class="kb-quadro">${COLUNAS.map(([st, nome, ic]) => {
+    const itens = F.filter(x => x.st === st);
+    const cards = agrupar(itens, chave).sort(porLote && st !== 'ESTOQUE' ? (a, b) => b.dias - a.dias : (a, b) => b.qtd - a.qtd);
+    const total = itens.reduce((s, x) => s + x.qtd, 0);
+    const LIM = 120;
+    return `<section class="kb-col kb-${st.toLowerCase()}"><header><span>${ic} ${h(nome)}</span><b>${num(total)}</b><small>${cards.length} ${porLote && st !== 'ESTOQUE' ? 'lote' : 'cartõe'}${cards.length === 1 ? (porLote && st !== 'ESTOQUE' ? '' : 'o') : 's'}</small></header>
+      <div class="kb-cards">${cards.slice(0, LIM).map(c => cartao(c, st, porLote)).join('') || '<div class="kb-vazio">—</div>'}
+      ${cards.length > LIM ? `<div class="kb-vazio">+ ${cards.length - LIM} cartões (use os filtros)</div>` : ''}</div></section>`;
+  }).join('')}</div>`;
+  el.querySelectorAll('[data-lote]').forEach(a => a.onclick = () => { busca = a.dataset.lote; aba = 'rastreio'; render(raiz); });
+  el.querySelectorAll('[data-prod]').forEach(a => a.onclick = () => { kb.prod = a.dataset.prod; kb.cor = a.dataset.cor || ''; kb.modo = 'lote'; render(raiz); });
+}
+
+function cartao(c, st, porLote) {
+  const x = c.x;
+  const facs = topo(c.facs), lotes = topo(c.lotes), cores = topo(c.cores);
+  const idade = st === 'ESTOQUE' ? '' : `<span class="kb-dias ${c.dias > 15 ? 'erro' : c.dias > 7 ? 'alerta' : ''}" title="Item mais antigo do cartão">${c.dias}d</span>`;
+  if (porLote && st !== 'ESTOQUE') {
+    return `<article class="kb-card" data-lote="${h(x.lote)}" title="Abrir rastreio do lote">
+      <div class="kb-l1"><b>${h(x.lote)}</b>${idade}</div>
+      <div class="kb-prod">${x.codigo ? `<span class="muted">${h(x.codigo)}</span> ` : ''}${h(x.produto)}</div>
+      <div class="kb-qtd">${num(c.qtd)} <small>pç</small></div>
+      <div class="kb-cores">${cores.slice(0, 4).map(([n, q]) => `<span>${h(n)} <i>${num(q)}</i></span>`).join('')}${cores.length > 4 ? `<span>+${cores.length - 4}</span>` : ''}</div>
+      <div class="kb-grade">${gradeTxt(c)}</div>
+      ${facs.length ? `<div class="kb-fac">🧵 ${facs.map(([n]) => h(n)).join(', ')}</div>` : ''}
+      ${c.ops.size ? `<div class="kb-fac">OP ${[...c.ops].join(', ')}</div>` : ''}
+      ${c.atraso ? `<div>${chip(`${num(c.atraso)} pç com prazo vencido`, 'erro')}</div>` : ''}</article>`;
+  }
+  return `<article class="kb-card" ${st !== 'ESTOQUE' ? `data-prod="${h(x.produto)}" ${kb.porCor ? `data-cor="${h(x.cor)}"` : ''} title="Ver os lotes deste produto"` : ''}>
+    <div class="kb-l1"><span class="kb-prod">${x.codigo ? `<span class="muted">${h(x.codigo)}</span> ` : ''}${h(x.produto)}</span>${idade}</div>
+    ${kb.porCor || porLote ? `<div class="kb-cor">${h(x.cor)}</div>` : `<div class="kb-cores">${cores.slice(0, 4).map(([n, q]) => `<span>${h(n)} <i>${num(q)}</i></span>`).join('')}${cores.length > 4 ? `<span>+${cores.length - 4}</span>` : ''}</div>`}
+    <div class="kb-qtd">${num(c.qtd)} <small>pç</small></div>
+    <div class="kb-grade">${gradeTxt(c)}</div>
+    ${lotes.length ? `<div class="kb-meta">${lotes.length} lote${lotes.length === 1 ? '' : 's'}${facs.length ? ` · ${facs.length} facç${facs.length === 1 ? 'ão' : 'ões'}` : ''}</div>` : ''}
+    ${st === 'FACCAO' || st === 'CONSERTO' ? `<div class="kb-facs">${facs.slice(0, 3).map(([n, q]) => `<span>${h(n)} <i>${num(q)}</i></span>`).join('')}${facs.length > 3 ? `<span>+${facs.length - 3}</span>` : ''}</div>` : ''}
+    ${c.atraso ? `<div>${chip(`${num(c.atraso)} pç com prazo vencido`, 'erro')}</div>` : ''}</article>`;
+}
+
+// Tabela produto (× cor) × etapa — para planejar estoque e produção
+function matriz(el, F) {
+  const chave = (x) => kb.porCor ? `${x.produto}|${x.cor}` : x.produto;
+  const linhas = new Map();
+  for (const x of F) {
+    const k = chave(x);
+    let l = linhas.get(k); if (!l) { l = { produto: x.produto, codigo: x.codigo, cor: kb.porCor ? x.cor : '', v: {} }; linhas.set(k, l); }
+    l.v[x.st] = (l.v[x.st] || 0) + x.qtd;
+  }
+  const ls = [...linhas.values()].map(l => ({ ...l, proc: EM_PROCESSO.reduce((s, st) => s + (l.v[st] || 0), 0) }))
+    .sort((a, b) => a.produto.localeCompare(b.produto, 'pt-BR') || a.cor.localeCompare(b.cor, 'pt-BR'));
+  const soma = (st) => ls.reduce((s, l) => s + (l.v[st] || 0), 0);
+  const cel = (v) => v ? num(v) : '<span class="muted">·</span>';
+  el.innerHTML = `<div class="card"><div class="linha1"><h2>Produtos por etapa</h2><button class="btn peq" id="kb-csv">⬇ Exportar CSV</button></div>
+    <p class="muted peq" style="margin-top:-4px">“Em processo” soma tudo que já foi cortado e ainda não chegou ao estoque. “Total” = em processo + estoque. Os filtros de cima valem aqui também.</p>
+    <div class="tabela-wrap" style="max-height:70vh"><table class="kb-matriz"><thead><tr><th>Produto</th>${kb.porCor ? '<th>Cor</th>' : ''}${COLUNAS.map(([, n]) => `<th class="n">${h(n)}</th>`).join('')}<th class="n">Em processo</th><th class="n">Total</th></tr></thead>
+    <tbody>${ls.map(l => `<tr><td>${l.codigo ? `<span class="muted peq">${h(l.codigo)}</span> ` : ''}${h(l.produto)}</td>${kb.porCor ? `<td>${h(l.cor)}</td>` : ''}
+      ${COLUNAS.map(([st]) => `<td class="n">${cel(l.v[st])}</td>`).join('')}<td class="n forte">${cel(l.proc)}</td><td class="n forte">${cel(l.proc + (l.v.ESTOQUE || 0))}</td></tr>`).join('') || `<tr><td colspan="${COLUNAS.length + 4}" class="vazio">Nada com esses filtros.</td></tr>`}</tbody>
+    <tfoot><tr class="grupo"><td ${kb.porCor ? 'colspan="2"' : ''}>Total</td>${COLUNAS.map(([st]) => `<td class="n">${num(soma(st))}</td>`).join('')}<td class="n">${num(EM_PROCESSO.reduce((s, st) => s + soma(st), 0))}</td><td class="n">${num(EM_PROCESSO.reduce((s, st) => s + soma(st), 0) + soma('ESTOQUE'))}</td></tr></tfoot></table></div></div>`;
+  el.querySelector('#kb-csv').onclick = () => baixarCsv('produtos-por-etapa', ['Código', 'Produto', ...(kb.porCor ? ['Cor'] : []), ...COLUNAS.map(([, n]) => n), 'Em processo', 'Total'],
+    ls.map(l => [l.codigo, l.produto, ...(kb.porCor ? [l.cor] : []), ...COLUNAS.map(([st]) => l.v[st] || 0), l.proc, l.proc + (l.v.ESTOQUE || 0)]));
 }
