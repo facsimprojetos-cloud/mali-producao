@@ -33,6 +33,7 @@ export async function render(el) {
       <span class="muted peq" style="align-self:end;padding-bottom:10px">${data(a)} a ${data(b)}</span></div>`}
     <div id="bi-corpo"><div class="vazio"><div class="spinner" style="margin:auto"></div></div></div>`;
   el.querySelectorAll('[data-aba]').forEach(x => x.onclick = () => { aba = x.dataset.aba; render(el); });
+  if (aba !== 'kanban' && kb.cheia) telaCheia(false, () => {});
   el.querySelector('#per')?.addEventListener('change', (e) => { periodo = e.target.value; render(el); });
   el.querySelector('#ini')?.addEventListener('change', (e) => { ini = e.target.value; render(el); });
   el.querySelector('#fim')?.addEventListener('change', (e) => { fim = e.target.value; render(el); });
@@ -236,7 +237,7 @@ const COLUNAS = [
   ['REVISAO', 'Revisão e Embalagem', '🪡'], ['ESTOQUE', 'Estoque', '🏬'],
 ];
 const EM_PROCESSO = ['AGUARDANDO_ENVIO', 'FACCAO', 'CONSERTO', 'INSPECAO', 'ESTAMPARIA', 'REVISAO'];
-const kb = { modo: 'produto', fac: '', prod: '', cor: '', idade: '', q: '', porCor: true, dados: null, em: 0 };
+const kb = { cheia: false, timer: null, ouvintes: false, re: null, modo: 'produto', fac: '', prod: '', cor: '', idade: '', q: '', porCor: true, dados: null, em: 0 };
 
 async function kanban(el, raiz) {
   if (!kb.dados || Date.now() - kb.em > 60000) {
@@ -266,7 +267,8 @@ async function kanban(el, raiz) {
     <div class="kb-topo">
       <div class="abas kb-modo">${[['produto', 'Por produto'], ['lote', 'Por lote'], ['matriz', 'Tabela por produto']].map(([k, t]) => `<button data-modo="${k}" class="${kb.modo === k ? 'ativo' : ''}">${t}</button>`).join('')}</div>
       <div class="kb-resumo"><span>Em processo <b>${num(EM_PROCESSO.reduce((s, st) => s + tot(st), 0))}</b></span><span>Na rua (facção + conserto) <b>${num(tot('FACCAO') + tot('CONSERTO'))}</b></span><span>Estoque <b>${num(tot('ESTOQUE'))}</b></span>
-        <button class="btn peq" id="kb-atualizar" title="Recarregar">↻</button></div>
+        <button class="btn peq" id="kb-atualizar" title="Recarregar">↻</button>
+        <button class="btn peq ${kb.cheia ? 'acento' : ''}" id="kb-cheia" title="${kb.cheia ? 'Sair da tela cheia (Esc)' : 'Tela cheia — bom para TV; atualiza sozinho a cada 2 min'}">${kb.cheia ? '✕ Sair da tela cheia' : '⛶ Tela cheia'}</button></div>
     </div>
     <div class="filtros kb-filtros">
       <label class="campo kb-q">Buscar<input id="kb-q" value="${h(kb.q)}" placeholder="Lote, sublote, produto, cor, facção…"></label>
@@ -286,6 +288,26 @@ async function kanban(el, raiz) {
   let tq = null; el.querySelector('#kb-q').addEventListener('input', (e) => { clearTimeout(tq); tq = setTimeout(() => { kb.q = e.target.value; re(); setTimeout(() => { const i = el.querySelector('#kb-q'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); }, 0); }, 300); });
   el.querySelector('#kb-limpar')?.addEventListener('click', () => { Object.assign(kb, { fac: '', prod: '', cor: '', idade: '', q: '' }); re(); });
   el.querySelector('#kb-atualizar').onclick = () => { kb.dados = null; re(); };
+  el.querySelector('#kb-cheia').onclick = () => telaCheia(!kb.cheia, re);
+  if (kb.cheia) document.getElementById('kb-hora')?.remove(), el.querySelector('.kb-resumo').insertAdjacentHTML('afterbegin', `<span id="kb-hora" class="muted">atualizado ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>`);
+}
+
+// Tela cheia: esconde menu e cabeçalhos, usa a tela inteira (Fullscreen do navegador) e atualiza sozinho a cada 2 minutos
+function telaCheia(ligar, re) {
+  kb.cheia = ligar;
+  document.body.classList.toggle('kb-cheia', ligar);
+  clearInterval(kb.timer); kb.timer = null;
+  if (ligar) {
+    document.documentElement.requestFullscreen?.().catch(() => {});
+    kb.timer = setInterval(() => { if (location.hash.startsWith('#/bi') && aba === 'kanban') { kb.dados = null; re(); } }, 120000);
+    if (!kb.ouvintes) {
+      kb.ouvintes = true;
+      document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && kb.cheia) telaCheia(false, kb.re); });
+      window.addEventListener('hashchange', () => { if (kb.cheia && !location.hash.startsWith('#/bi')) telaCheia(false, () => {}); });
+    }
+  } else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  kb.re = re;
+  re();
 }
 
 // agrupa itens por chave, somando grade por tamanho, lotes, facções, idade e atraso
