@@ -29,7 +29,7 @@ Fechamento: paga à facção (peças boas × valor por peça) + consertos recebi
 | Estamparia / Finalização / Inspeção | Fila de cada etapa: iniciar, concluir (aprovadas, conserto, perda, destino); OP de estamparia do estoque | estamparia / qualidade |
 | Estoque | Saldo por produto/cor/tamanho, movimentações, ajustes | estoque |
 | Expedição | Separa itens de pedidos, embalagem, libera (baixa no estoque) | estoque |
-| Fechamento Facção | Pagamento dos retornos e consertos, desconto, recibo | financeiro |
+| Fechamento Facção | Pagamento dos retornos e consertos, desconto, recibo; Auditoria de valor (retornos com R$ 0,00) | financeiro |
 | Ficha Técnica | Roteiro com tempo padrão, consumo de matéria-prima, medidas, custo | cadastros |
 | Cadastros | Produtos, clientes, facções, cores, tamanhos, operadores, operações, motivos de parada, matéria-prima | cadastros |
 | Usuários | Libera contas e define perfis | admin |

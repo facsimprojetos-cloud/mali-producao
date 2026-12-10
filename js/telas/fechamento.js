@@ -9,10 +9,12 @@ const marcados = new Set();   // 'r:<id>' retorno · 'c:<id>' conserto
 export async function render(el) {
   const pode = tem('financeiro');
   const cad = await cadastros(db);
+  const semValor = (await db.from('v_retornos').select('id', { count: 'exact', head: true }).eq('sem_valor', true)).count || 0;
   el.innerHTML = `
-    <div class="cab"><div><h1>Fechamento de Facção</h1><p>Retorno = peças boas × valor por peça. Conserto de retorno é pago quando volta consertado.</p></div></div>
+    <div class="cab"><div><h1>Fechamento de Facção</h1><p>Retorno = peças boas × valor por peça. Conserto de retorno é pago quando volta consertado. Retorno sem valor (R$ 0,00) vai para a Auditoria de valor.</p></div></div>
     <div class="abas">
       <button data-a="abertos" class="${aba === 'abertos' ? 'ativo' : ''}">A pagar</button>
+      <button data-a="auditoria" class="${aba === 'auditoria' ? 'ativo' : ''}">Auditoria de valor${semValor ? ` <span class="chip alerta">${semValor}</span>` : ''}</button>
       <button data-a="pagos" class="${aba === 'pagos' ? 'ativo' : ''}">Pagamentos realizados</button>
     </div>
     <div class="filtros"><label class="campo">Facção<select id="ff">${opcoes(cad.faccoes, fFac, 'nome', 'id', aba === 'abertos' ? 'Todas (resumo)' : 'Todas')}</select></label></div>
@@ -21,6 +23,9 @@ export async function render(el) {
   el.querySelector('#ff').onchange = (e) => { fFac = e.target.value; marcados.clear(); render(el); };
   const alvo = el.querySelector('#alvo');
   if (aba === 'pagos') return renderPagos(alvo, el);
+  if (aba === 'auditoria') return renderAuditoria(alvo, el, cad);
+  const avisoSemValor = semValor ? `<div class="aviso-box">Há <b>${semValor}</b> retorno(s) com valor R$ 0,00 que não aparecem aqui até o financeiro informar o valor.
+    <button class="btn peq" id="ir-aud">Abrir auditoria</button></div>` : '';
 
   let qr = db.from('v_retornos').select('*').eq('pago', false).gt('valor_a_pagar', 0).order('data_retorno');
   let qc = db.from('v_consertos').select('*').eq('pago', false).not('recebido_em', 'is', null).gt('valor_a_pagar', 0).order('recebido_em');
@@ -32,10 +37,11 @@ export async function render(el) {
     const pega = (id, nome) => { if (!porFac.has(id)) porFac.set(id, { nome, n: 0, v: 0 }); return porFac.get(id); };
     rets.forEach(r => { const x = pega(r.faccao_id, r.faccao); x.n++; x.v += Number(r.valor_a_pagar); });
     cons.forEach(c => { const x = pega(c.faccao_id, c.faccao); x.n++; x.v += Number(c.valor_a_pagar); });
-    alvo.innerHTML = `<div class="lista-cards">${[...porFac.entries()].sort((a, b) => b[1].v - a[1].v).map(([id, x]) => `<div class="item"><div class="tit">${h(x.nome)}</div>
+    alvo.innerHTML = avisoSemValor + `<div class="lista-cards">${[...porFac.entries()].sort((a, b) => b[1].v - a[1].v).map(([id, x]) => `<div class="item"><div class="tit">${h(x.nome)}</div>
       <div class="det">${x.n} lançamento(s)</div><div style="font-size:1.4rem;font-weight:900;margin:6px 0">${moeda(x.v)}</div>
       <button class="btn pri peq" data-fac="${id}">Abrir</button></div>`).join('') || '<div class="vazio">Nada a pagar.</div>'}</div>`;
     alvo.querySelectorAll('[data-fac]').forEach(b => b.onclick = () => { fFac = b.dataset.fac; render(el); });
+    alvo.querySelector('#ir-aud')?.addEventListener('click', () => { aba = 'auditoria'; render(el); });
     return;
   }
 
@@ -43,7 +49,7 @@ export async function render(el) {
   const valorDe = (k) => k.startsWith('r:') ? Number(rets.find(r => 'r:' + r.id === k)?.valor_a_pagar || 0) : Number(cons.find(c => 'c:' + c.id === k)?.valor_a_pagar || 0);
   const total = () => [...marcados].reduce((a, k) => a + valorDe(k), 0);
   const ck = (k) => pode ? `<td><input type="checkbox" data-m="${k}" ${marcados.has(k) ? 'checked' : ''}></td>` : '';
-  alvo.innerHTML = `
+  alvo.innerHTML = avisoSemValor + `
     ${emConserto.length ? `<div class="aviso-box">Esta facção ainda tem <b>${num(emConserto.reduce((a, c) => a + c.qtd, 0))}</b> peça(s) em conserto, que serão pagas quando voltarem.</div>` : ''}
     <div class="tabela-wrap"><table><thead><tr>${pode ? '<th><input type="checkbox" id="todos"></th>' : ''}<th>Tipo</th><th>Data</th><th>Sublote</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Peças</th><th class="n">R$ peça</th><th class="n">Valor</th></tr></thead>
     <tbody>${rets.map(r => `<tr>${ck('r:' + r.id)}<td>${chip('Retorno', 'info')}</td><td>${data(r.data_retorno)}</td><td>${h(r.lote)}</td><td>${h(r.produto)}</td><td>${h(r.cor)}</td><td>${h(r.tamanho)}</td>
@@ -63,6 +69,7 @@ export async function render(el) {
     const ts = alvo.querySelector('#tsel'); if (ts) ts.value = `${marcados.size} item(ns) · ${moeda(t)}`;
     const tl = alvo.querySelector('#tliq'); if (tl) tl.textContent = `Total a pagar: ${moeda(Math.max(0, t - d))}`;
   };
+  alvo.querySelector('#ir-aud')?.addEventListener('click', () => { aba = 'auditoria'; render(el); });
   alvo.querySelectorAll('[data-m]').forEach(cb => cb.onchange = () => { cb.checked ? marcados.add(cb.dataset.m) : marcados.delete(cb.dataset.m); atualizar(); });
   alvo.querySelector('#todos')?.addEventListener('change', (e) => { alvo.querySelectorAll('[data-m]').forEach(cb => { cb.checked = e.target.checked; e.target.checked ? marcados.add(cb.dataset.m) : marcados.delete(cb.dataset.m); }); atualizar(); });
   alvo.querySelector('#desc')?.addEventListener('input', atualizar);
@@ -80,6 +87,82 @@ export async function render(el) {
     if (await confirmar('Recibo', 'Imprimir o recibo deste pagamento?', 'Imprimir')) recibo(r);
     render(el);
   });
+}
+
+// Retornos com R$ 0,00 ainda não pagos: o financeiro informa o valor por peça (ou confirma que não tem pagamento)
+async function renderAuditoria(alvo, el, cad) {
+  const pode = tem('financeiro');
+  let q = db.from('v_retornos').select('*').eq('sem_valor', true).order('faccao').order('produto').order('data_retorno').limit(1000);
+  if (fFac) q = q.eq('faccao_id', +fFac);
+  const lista = await ler(q);
+  if (!lista.length) { alvo.innerHTML = '<div class="vazio">Nenhum retorno sem valor. 👍</div>'; return; }
+  // sugestão: valor padrão do produto; senão, o último valor usado num envio
+  const prods = [...new Set(lista.map(r => r.produto_id))];
+  const hist = await ler(db.from('envios').select('produto_id, valor_unit').in('produto_id', prods).gt('valor_unit', 0).order('criado_em', { ascending: false }).limit(2000));
+  const sugestao = (pid) => {
+    const p = cad.produtos.find(x => x.id === pid);
+    if (p && Number(p.valor_faccao) > 0) return { v: Number(p.valor_faccao), de: 'padrão do produto' };
+    const u = hist.find(x => x.produto_id === pid);
+    return u ? { v: Number(u.valor_unit), de: 'último envio' } : null;
+  };
+  const grupos = new Map();
+  lista.forEach(r => { const k = r.faccao_id + '|' + r.produto_id; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(r); });
+  const linhas = [...grupos.values()].map(rs => {
+    const r0 = rs[0], sg = sugestao(r0.produto_id), pecas = rs.reduce((a, r) => a + r.qtd, 0);
+    return `<tr class="grupo"><td colspan="${pode ? 8 : 7}"><b>${h(r0.faccao)}</b>${r0.interna ? ' ' + chip('Interna', 'info') : ''} · <b>${h(r0.produto)}</b> · ${rs.length} retorno(s), ${num(pecas)} peças
+        ${sg ? `<span class="muted peq"> · sugestão ${moeda(sg.v)} (${sg.de})</span>` : ''}</td>
+      ${pode ? `<td colspan="2"><div class="acoes"><input class="inp num" type="number" min="0" step="0.01" placeholder="R$ p/ todos" data-todos="${r0.faccao_id}|${r0.produto_id}" value="${sg ? sg.v : ''}" style="width:100px">
+        <button class="btn peq" data-aplicar="${r0.faccao_id}|${r0.produto_id}">Aplicar</button></div></td>` : '<td colspan="2"></td>'}</tr>` +
+      rs.map(r => `<tr data-g="${r.faccao_id}|${r.produto_id}">${pode ? `<td><input type="checkbox" data-sel="${r.id}"></td>` : ''}<td>${data(r.data_retorno)}</td><td>${h(r.lote)}</td><td>${h(r.produto)}</td><td>${h(r.cor)}</td><td>${h(r.tamanho)}</td>
+        <td class="n">${num(r.qtd)}</td><td class="peq">${h(r.obs || '')}</td>
+        <td class="n">${pode ? `<input class="inp num" type="number" min="0" step="0.01" data-val="${r.id}" data-q="${r.qtd}" style="width:90px">` : moeda(0)}</td>
+        <td class="n forte" data-tot="${r.id}">—</td></tr>`).join('');
+  }).join('');
+  alvo.innerHTML = `
+    <div class="aviso-box">Retornos registrados com valor por peça <b>R$ 0,00</b> (o produto estava sem "valor pago à facção"). Eles só entram em <b>A pagar</b> depois que o valor for informado aqui.</div>
+    <div class="tabela-wrap"><table><thead><tr>${pode ? '<th><input type="checkbox" id="todos-aud"></th>' : ''}<th>Data</th><th>Sublote</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Peças</th><th>Obs.</th><th class="n">R$ peça</th><th class="n">Valor</th></tr></thead>
+    <tbody>${linhas}</tbody></table></div>
+    ${pode ? `<div class="card" style="margin-top:12px"><div class="grade g2">
+      <label class="campo"><span><input type="checkbox" id="padrao" checked> Gravar o valor como padrão do produto (próximos envios já saem com ele)</span></label>
+      <label class="campo">Observação<input id="obs-aud" placeholder="ex.: valor combinado com a facção"></label></div>
+      <div class="acoes" style="margin-top:10px"><span id="tot-aud" class="forte"></span>
+        <button class="btn" id="sem-pag">Selecionados: sem pagamento</button>
+        <button class="btn pri" id="salvar-aud">Salvar valores</button></div></div>` : '<p class="muted">Somente o financeiro informa valores.</p>'}`;
+  if (!pode) return;
+  const atualizar = () => {
+    let t = 0, n = 0;
+    alvo.querySelectorAll('[data-val]').forEach(i => {
+      const v = i.value === '' ? null : +i.value, cel = alvo.querySelector(`[data-tot="${i.dataset.val}"]`);
+      cel.textContent = v == null ? '—' : moeda(v * +i.dataset.q);
+      if (v != null && v > 0) { t += v * +i.dataset.q; n++; }
+    });
+    alvo.querySelector('#tot-aud').textContent = n ? `${n} retorno(s) com valor · ${moeda(t)}` : '';
+  };
+  alvo.querySelectorAll('[data-val]').forEach(i => i.addEventListener('input', atualizar));
+  alvo.querySelectorAll('[data-aplicar]').forEach(b => b.onclick = () => {
+    const v = alvo.querySelector(`[data-todos="${b.dataset.aplicar}"]`).value;
+    alvo.querySelectorAll(`tr[data-g="${b.dataset.aplicar}"] [data-val]`).forEach(i => { i.value = v; });
+    atualizar();
+  });
+  alvo.querySelector('#todos-aud').onchange = (e) => alvo.querySelectorAll('[data-sel]').forEach(cb => { cb.checked = e.target.checked; });
+  const enviar = async (itens, padrao) => {
+    const n = await chamar(db, 'definir_valor_retornos', { p_itens: itens, p_salvar_produto: padrao, p_obs: alvo.querySelector('#obs-aud').value || null });
+    if (n) { toast(`${n} retorno(s) atualizado(s).`, 'ok'); render(el); }
+  };
+  alvo.querySelector('#salvar-aud').onclick = async () => {
+    const itens = [...alvo.querySelectorAll('[data-val]')].filter(i => i.value !== '' && +i.value > 0).map(i => ({ retorno_id: i.dataset.val, valor: +i.value }));
+    if (!itens.length) return toast('Informe o valor por peça de ao menos um retorno.', 'erro');
+    const t = itens.reduce((a, x) => a + x.valor * +alvo.querySelector(`[data-val="${x.retorno_id}"]`).dataset.q, 0);
+    if (!await confirmar('Salvar valores', `Gravar valor em <b>${itens.length}</b> retorno(s), total <b>${moeda(t)}</b>? Eles passam para "A pagar".`, 'Salvar')) return;
+    enviar(itens, alvo.querySelector('#padrao').checked);
+  };
+  alvo.querySelector('#sem-pag').onclick = async () => {
+    const ids = [...alvo.querySelectorAll('[data-sel]:checked')].map(c => c.dataset.sel);
+    if (!ids.length) return toast('Selecione os retornos.', 'erro');
+    if (!await confirmar('Sem pagamento', `Confirmar que <b>${ids.length}</b> retorno(s) não têm pagamento? Eles saem da auditoria com valor R$ 0,00.`, 'Confirmar', 'perigo')) return;
+    enviar(ids.map(id => ({ retorno_id: id, valor: 0 })), false);
+  };
+  atualizar();
 }
 
 async function renderPagos(alvo, el) {
