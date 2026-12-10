@@ -100,7 +100,12 @@ export async function novoProduto(_, depois) {
       <label class="campo"><span><input type="checkbox" name="estamparia_apos" style="width:auto;min-height:0"> Vai para estamparia depois da produção</span></label>
       <label class="campo">Link da foto<input name="foto_url"></label></form>
       <p class="muted peq">O código de estoque sugerido é o próximo livre. Se o produto já tem código na planilha CÓDIGOS MALI, use o mesmo número.</p>`,
-    aoAbrir: (m) => { m.querySelector('[name=prefixo]').onchange = (e) => { m.querySelector('#cprod').value = prox.producao[e.target.value] || ''; }; },
+    aoAbrir: (m) => {
+      // código de produção = prefixo do tipo + código de estoque (ex.: CM032)
+      const atual = () => { const p = m.querySelector('[name=prefixo]').value, e = m.querySelector('[name=codigo_estoque]').value.trim();
+        m.querySelector('#cprod').value = p && /^[0-9]+$/.test(e) ? p + e.padStart(3, '0') : ''; };
+      m.querySelector('[name=prefixo]').onchange = atual; m.querySelector('[name=codigo_estoque]').oninput = atual;
+    },
     botoes: [{ texto: 'Cancelar' }, { texto: 'Cadastrar e abrir ficha', classe: 'pri', acao: async (m) => {
       const f = m.querySelector('#fnp'); if (!f.reportValidity()) return false;
       const d = formDados(f); d.estamparia_apos = f.estamparia_apos.checked;

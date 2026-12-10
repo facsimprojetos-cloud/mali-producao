@@ -20,7 +20,7 @@ alter table mali.materias_primas add column fornecedor_id bigint references mali
 create index on mali.materias_primas (fornecedor_id);
 
 -- ---------- Códigos do produto ----------
--- codigo = código de produção (prefixo do tipo + sequência, ex.: SH008)
+-- codigo = código de produção (prefixo do tipo + sequência, ex.: SH008) — corrigido em 20261210220000: prefixo + código de estoque (ex.: CM032)
 -- codigo_estoque = código numérico de estoque (ex.: 010), o mesmo da planilha CÓDIGOS MALI
 alter table mali.produtos add column codigo_estoque text;
 create unique index produtos_codigo_uk on mali.produtos (upper(codigo)) where codigo is not null and codigo <> '';
