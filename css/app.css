@@ -422,3 +422,4 @@ body.kb-cheia .kb-quadro{grid-auto-flow:row;grid-template-columns:repeat(8,minma
 .kb-card .chip{white-space:normal}
 body.kb-cheia .kb-card{padding:9px}body.kb-cheia .kb-qtd{font-size:1.2rem}
 body.kb-cheia .kb-col{max-height:calc(100vh - 170px)}
+.aviso-versao{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9999;background:#0f172a;color:#fff;padding:10px 14px;border-radius:12px;box-shadow:0 10px 30px rgba(15,23,42,.3);display:flex;gap:12px;align-items:center;font-size:.9rem}

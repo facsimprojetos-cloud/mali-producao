@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202612101530'; // atualizar a cada publicação
+const VERSAO = '202612101535'; // atualizar a cada publicação
 import { h, toast } from './util.js';
 
 export const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -123,6 +123,26 @@ async function navegar() {
   }
 }
 export function recarregarTela() { navegar(); }
+
+// Aviso de versão nova: a cada 3 min (e ao voltar para a aba) compara a versão publicada com a carregada
+let avisoVersao = false;
+async function checarVersao() {
+  if (avisoVersao || document.hidden) return;
+  try {
+    const t = await fetch(`js/app.js?check=${Date.now()}`, { cache: 'no-store' }).then(r => r.text());
+    const v = t.match(/const VERSAO = '(\d+)'/)?.[1];
+    if (v && v !== VERSAO) {
+      avisoVersao = true;
+      const b = document.createElement('div');
+      b.className = 'aviso-versao';
+      b.innerHTML = '🔄 Há uma versão nova do sistema. <button class="btn peq acento">Atualizar agora</button>';
+      b.querySelector('button').onclick = () => location.reload();
+      document.body.appendChild(b);
+    }
+  } catch (e) { /* sem rede: tenta de novo depois */ }
+}
+setInterval(checarVersao, 180000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checarVersao(); });
 
 // ---------- Autenticação ----------
 function telaLogin(msg = '', tipo = 'erro') {
