@@ -80,7 +80,14 @@ async function telaEnvio(itens, depois) {
   const cad = await cadastros(db);
   const previsao = new Date(Date.now() + PREVISAO_DIAS * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
   const tk = token();
-  const valorProd = (s) => cad.produtos.find(p => p.id === s.produto_id)?.valor_faccao ?? '';
+  const valoresFac = await ler(db.from('faccao_valores').select('faccao_id, produto_id, valor').gt('valor', 0));
+  // valor da facção para o produto; senão o valor padrão do produto; senão vazio
+  const valorProd = (s, fid) => {
+    const v = fid ? valoresFac.find(x => x.faccao_id === fid && x.produto_id === s.produto_id) : null;
+    if (v) return Number(v.valor);
+    const pv = cad.produtos.find(p => p.id === s.produto_id)?.valor_faccao;
+    return Number(pv) > 0 ? Number(pv) : '';
+  };
   const corpo = `
     <div class="grade g2">
       <label class="campo">Facção<select id="fac">${opcoes(cad.faccoes.filter(f => f.ativo), null)}</select></label>
@@ -91,7 +98,7 @@ async function telaEnvio(itens, depois) {
       <tbody>${itens.map(s => `<tr data-id="${s.id}">
           <td>${h(s.codigo)}</td><td>${h(s.produto)}</td><td>${h(s.cor)} / ${h(s.tamanho)}</td>
           <td class="n"><input class="inp num" type="number" min="1" max="${s.qtd_saldo}" data-campo="qtd" value="${selecionados.get(s.id) || s.qtd_saldo}"></td>
-          <td class="n"><input class="inp num" type="number" min="0" step="0.01" data-campo="v" value="${valorProd(s)}"></td>
+          <td class="n"><input class="inp num" type="number" min="0" step="0.01" data-campo="v" value="${valorProd(s, null)}"></td>
           <td class="n" data-total></td></tr>`).join('')}</tbody>
       <tfoot><tr class="grupo"><td colspan="3">Total</td><td class="n" id="tq"></td><td></td><td class="n" id="tv"></td></tr></tfoot></table></div>
     <h3 style="margin-top:12px">Aviamentos enviados (opcional)</h3>
@@ -111,6 +118,10 @@ async function telaEnvio(itens, depois) {
         });
         m.querySelector('#tq').textContent = num(tq); m.querySelector('#tv').textContent = moeda(tv);
       };
+      m.querySelector('#fac').addEventListener('change', () => {
+        const fid = +m.querySelector('#fac').value || null;
+        m.querySelectorAll('tbody tr').forEach(tr => { const it = itens.find(x => x.id === tr.dataset.id); tr.querySelector('[data-campo=v]').value = valorProd(it, fid); });
+      });
       m.addEventListener('input', atualizar); m.addEventListener('change', atualizar); atualizar();
     },
     botoes: [{ texto: 'Cancelar' }, {

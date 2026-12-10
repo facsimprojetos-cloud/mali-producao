@@ -30,6 +30,7 @@ Fechamento: paga à facção (peças boas × valor por peça) + consertos recebi
 | Estoque | Saldo por produto/cor/tamanho, movimentações, ajustes | estoque |
 | Expedição | Separa itens de pedidos, embalagem, libera (baixa no estoque) | estoque |
 | Fechamento Facção | Pagamento dos retornos e consertos, desconto, recibo; Auditoria de valor (retornos com R$ 0,00) | financeiro |
+| Valores por Facção | R$ por peça de cada facção para cada produto (facção ou produto novo entra com R$ 0,00); o envio já sai com esse valor | financeiro |
 | Ficha Técnica | Roteiro com tempo padrão, consumo de matéria-prima, medidas, custo | cadastros |
 | Cadastros | Produtos, clientes, facções, cores, tamanhos, operadores, operações, motivos de parada, matéria-prima | cadastros |
 | Usuários | Libera contas e define perfis | admin |

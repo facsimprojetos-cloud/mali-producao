@@ -99,7 +99,10 @@ async function renderAuditoria(alvo, el, cad) {
   // sugestão: valor padrão do produto; senão, o último valor usado num envio
   const prods = [...new Set(lista.map(r => r.produto_id))];
   const hist = await ler(db.from('envios').select('produto_id, valor_unit').in('produto_id', prods).gt('valor_unit', 0).order('criado_em', { ascending: false }).limit(2000));
-  const sugestao = (pid) => {
+  const vf = await ler(db.from('faccao_valores').select('faccao_id, produto_id, valor').in('produto_id', prods).gt('valor', 0));
+  const sugestao = (pid, fid) => {
+    const c = vf.find(x => x.produto_id === pid && x.faccao_id === fid);
+    if (c) return { v: Number(c.valor), de: 'cadastro de valores da facção' };
     const p = cad.produtos.find(x => x.id === pid);
     if (p && Number(p.valor_faccao) > 0) return { v: Number(p.valor_faccao), de: 'padrão do produto' };
     const u = hist.find(x => x.produto_id === pid);
@@ -108,7 +111,7 @@ async function renderAuditoria(alvo, el, cad) {
   const grupos = new Map();
   lista.forEach(r => { const k = r.faccao_id + '|' + r.produto_id; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(r); });
   const linhas = [...grupos.values()].map(rs => {
-    const r0 = rs[0], sg = sugestao(r0.produto_id), pecas = rs.reduce((a, r) => a + r.qtd, 0);
+    const r0 = rs[0], sg = sugestao(r0.produto_id, r0.faccao_id), pecas = rs.reduce((a, r) => a + r.qtd, 0);
     return `<tr class="grupo"><td colspan="${pode ? 8 : 7}"><b>${h(r0.faccao)}</b>${r0.interna ? ' ' + chip('Interna', 'info') : ''} · <b>${h(r0.produto)}</b> · ${rs.length} retorno(s), ${num(pecas)} peças
         ${sg ? `<span class="muted peq"> · sugestão ${moeda(sg.v)} (${sg.de})</span>` : ''}</td>
       ${pode ? `<td colspan="2"><div class="acoes"><input class="inp num" type="number" min="0" step="0.01" placeholder="R$ p/ todos" data-todos="${r0.faccao_id}|${r0.produto_id}" value="${sg ? sg.v : ''}" style="width:100px">
@@ -119,11 +122,11 @@ async function renderAuditoria(alvo, el, cad) {
         <td class="n forte" data-tot="${r.id}">—</td></tr>`).join('');
   }).join('');
   alvo.innerHTML = `
-    <div class="aviso-box">Retornos registrados com valor por peça <b>R$ 0,00</b> (o produto estava sem "valor pago à facção"). Eles só entram em <b>A pagar</b> depois que o valor for informado aqui.</div>
+    <div class="aviso-box">Retornos registrados com valor por peça <b>R$ 0,00</b> (a facção estava sem valor cadastrado para o produto). Eles só entram em <b>A pagar</b> depois que o valor for informado aqui.</div>
     <div class="tabela-wrap"><table><thead><tr>${pode ? '<th><input type="checkbox" id="todos-aud"></th>' : ''}<th>Data</th><th>Sublote</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Peças</th><th>Obs.</th><th class="n">R$ peça</th><th class="n">Valor</th></tr></thead>
     <tbody>${linhas}</tbody></table></div>
     ${pode ? `<div class="card" style="margin-top:12px"><div class="grade g2">
-      <label class="campo"><span><input type="checkbox" id="padrao" checked> Gravar o valor como padrão do produto (próximos envios já saem com ele)</span></label>
+      <label class="campo"><span><input type="checkbox" id="padrao" checked> Gravar o valor no cadastro de Valores por Facção (próximos envios dessa facção já saem com ele)</span></label>
       <label class="campo">Observação<input id="obs-aud" placeholder="ex.: valor combinado com a facção"></label></div>
       <div class="acoes" style="margin-top:10px"><span id="tot-aud" class="forte"></span>
         <button class="btn" id="sem-pag">Selecionados: sem pagamento</button>

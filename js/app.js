@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202612101455'; // atualizar a cada publicação
+const VERSAO = '202612101530'; // atualizar a cada publicação
 import { h, toast } from './util.js';
 
 export const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -36,6 +36,7 @@ const ROTAS = [
   { grupo: 'Gestão' },
   { hash: '#/bi', nome: 'BI e Rastreabilidade', ico: '📈', modulo: 'bi', perfis: ['supervisor', 'financeiro'] },
   { hash: '#/fechamento', nome: 'Fechamento Facção', ico: '💰', modulo: 'fechamento', perfis: ['financeiro'] },
+  { hash: '#/valores', nome: 'Valores por Facção', ico: '🏷️', modulo: 'valores', perfis: ['financeiro'] },
   { hash: '#/ficha', nome: 'Engenharia de Produto', ico: '📐', modulo: 'ficha', perfis: ['cadastros'] },
   { hash: '#/cadastros', nome: 'Cadastros', ico: '🗂️', modulo: 'cadastros', perfis: ['cadastros'] },
   { hash: '#/usuarios', nome: 'Usuários', ico: '👥', modulo: 'usuarios', perfis: ['admin'], soAdmin: true },
