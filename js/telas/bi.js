@@ -310,6 +310,26 @@ function telaCheia(ligar, re) {
   re();
 }
 
+// Barra de rolagem espelhada em cima do quadro + arrastar o quadro para os lados com o mouse
+function ligarRolagem(el) {
+  const q = el.querySelector('.kb-quadro'), topo = el.querySelector('.kb-rolagem-topo');
+  const barra = el.querySelector('.kb-rolagem');
+  const ajusta = () => { topo.firstElementChild.style.width = q.scrollWidth + 'px'; barra.style.display = q.scrollWidth > q.clientWidth + 2 ? '' : 'none'; };
+  barra.querySelectorAll('[data-rolar]').forEach(b => b.onclick = () => q.scrollBy({ left: Number(b.dataset.rolar) * (q.querySelector('.kb-col')?.offsetWidth + 12 || 300), behavior: 'smooth' }));
+  ajusta(); new ResizeObserver(ajusta).observe(q);
+  let sync = false;
+  topo.onscroll = () => { if (sync) { sync = false; return; } sync = true; q.scrollLeft = topo.scrollLeft; };
+  q.onscroll = () => { if (sync) { sync = false; return; } sync = true; topo.scrollLeft = q.scrollLeft; };
+  if (kb.scroll) q.scrollLeft = topo.scrollLeft = kb.scroll;
+  q.addEventListener('scroll', () => { kb.scroll = q.scrollLeft; });
+  q.addEventListener('mousedown', (e) => { if (e.button !== 0) return; kb.drag = { q, x0: e.pageX, s0: q.scrollLeft }; kb.arrastou = false; });
+  if (!kb.dragOuvinte) {
+    kb.dragOuvinte = true;
+    window.addEventListener('mousemove', (e) => { const d = kb.drag; if (!d) return; const dx = e.pageX - d.x0; if (Math.abs(dx) > 6) { kb.arrastou = true; d.q.classList.add('arrastando'); d.q.scrollLeft = d.s0 - dx; } });
+    window.addEventListener('mouseup', () => { const d = kb.drag; if (!d) return; kb.drag = null; d.q.classList.remove('arrastando'); setTimeout(() => { kb.arrastou = false; }, 0); });
+  }
+}
+
 // agrupa itens por chave, somando grade por tamanho, lotes, facções, idade e atraso
 function agrupar(itens, chave) {
   const g = new Map();
@@ -332,7 +352,7 @@ function quadro(el, F, raiz) {
   const porLote = kb.modo === 'lote';
   const chave = porLote ? (x) => `${x.lote || 'Estoque'}|${x.produto}${x.st === 'ESTOQUE' && kb.porCor ? '|' + x.cor : ''}`
     : (x) => kb.porCor ? `${x.produto}|${x.cor}` : x.produto;
-  el.innerHTML = `<div class="kb-quadro">${COLUNAS.map(([st, nome, ic]) => {
+  el.innerHTML = `<div class="kb-rolagem"><button class="btn peq" data-rolar="-1" title="Colunas à esquerda">◀</button><div class="kb-rolagem-topo" title="Role para os lados"><div></div></div><button class="btn peq" data-rolar="1" title="Colunas à direita">▶</button></div><div class="kb-quadro">${COLUNAS.map(([st, nome, ic]) => {
     const itens = F.filter(x => x.st === st);
     const cards = agrupar(itens, chave).sort(porLote && st !== 'ESTOQUE' ? (a, b) => b.dias - a.dias : (a, b) => b.qtd - a.qtd);
     const total = itens.reduce((s, x) => s + x.qtd, 0);
@@ -341,8 +361,9 @@ function quadro(el, F, raiz) {
       <div class="kb-cards">${cards.slice(0, LIM).map(c => cartao(c, st, porLote)).join('') || '<div class="kb-vazio">—</div>'}
       ${cards.length > LIM ? `<div class="kb-vazio">+ ${cards.length - LIM} cartões (use os filtros)</div>` : ''}</div></section>`;
   }).join('')}</div>`;
-  el.querySelectorAll('[data-lote]').forEach(a => a.onclick = () => { busca = a.dataset.lote; aba = 'rastreio'; render(raiz); });
-  el.querySelectorAll('[data-prod]').forEach(a => a.onclick = () => { kb.prod = a.dataset.prod; kb.cor = a.dataset.cor || ''; kb.modo = 'lote'; render(raiz); });
+  ligarRolagem(el);
+  el.querySelectorAll('[data-lote]').forEach(a => a.onclick = () => { if (kb.arrastou) return; busca = a.dataset.lote; aba = 'rastreio'; render(raiz); });
+  el.querySelectorAll('[data-prod]').forEach(a => a.onclick = () => { if (kb.arrastou) return; kb.prod = a.dataset.prod; kb.cor = a.dataset.cor || ''; kb.modo = 'lote'; render(raiz); });
 }
 
 function cartao(c, st, porLote) {
