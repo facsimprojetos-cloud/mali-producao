@@ -341,3 +341,41 @@ tfoot tr.grupo td,tr.grupo td{background:#f1f5f9}
 .rf-obs{font-size:9pt;margin-top:3mm}
 .rf-assin{display:flex;gap:20mm;margin-top:10mm;font-family:Arial,sans-serif;font-size:9pt}
 .rf-assin div{flex:1;border-top:1px solid #000;text-align:center;padding-top:2mm}
+
+/* BI e Rastreabilidade */
+.bi-tit{margin:14px 0 10px}
+.bi-filtros{margin-top:12px}
+.bi-kpis .kpi .val{font-size:1.45rem}
+.bi-barras{display:flex;flex-direction:column;gap:6px}
+.bi-barra{display:grid;grid-template-columns:minmax(150px,38%) 1fr 64px;align-items:center;gap:10px;padding:6px 8px;border-radius:10px;color:inherit;text-decoration:none}
+a.bi-barra:hover{background:#f8fafc}
+.bi-barra .rot{font-size:.86rem;font-weight:600}
+.bi-barra b{text-align:right;font-variant-numeric:tabular-nums}
+.trilho{display:block;height:12px;border-radius:6px;background:#f1f5f9;overflow:hidden}
+.preench{display:block;height:100%;background:#334155;border-radius:0 4px 4px 0}
+.bi-mini{display:grid;grid-template-columns:1fr 56px;gap:8px;align-items:center}.bi-mini b{text-align:right}
+.bi-serie{margin-bottom:14px}
+.bi-serie-cab{display:flex;justify-content:space-between;font-size:.82rem;font-weight:700;color:#475569;margin-bottom:4px}
+.bi-serie-cab b{color:var(--texto)}
+.bi-cols{display:flex;align-items:flex-end;gap:2px;height:64px;border-bottom:1px solid var(--linha)}
+.bi-cols .col{flex:1;height:100%;display:flex;align-items:flex-end;position:relative;cursor:default}
+.bi-cols .col span{display:block;width:100%;background:#334155;border-radius:3px 3px 0 0}
+.bi-cols .col:hover span{background:var(--acento)}
+.bi-cols .col:hover::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;font-size:.72rem;padding:3px 7px;border-radius:6px;white-space:nowrap;z-index:5;pointer-events:none}
+.bi-eixo{display:flex;gap:2px;font-size:.64rem;color:#94a3b8;margin-top:2px}.bi-eixo span{flex:1;white-space:nowrap;overflow:visible}
+.bi-busca{display:flex;gap:10px;align-items:flex-end}
+.bi-sug{display:flex;flex-direction:column;border:1px solid var(--linha);border-radius:10px;margin-top:8px;overflow:hidden}
+.bi-sug button{text-align:left;padding:9px 12px;border:0;border-bottom:1px solid var(--linha);background:#fff;cursor:pointer;font:inherit}
+.bi-sug button:last-child{border-bottom:0}.bi-sug button:hover{background:#f8fafc}
+.bi-corte{display:flex;flex-wrap:wrap;gap:12px 34px;align-items:flex-end;margin-top:14px}
+.bi-agora{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.bi-agora div{border:1px solid var(--linha);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column}
+.bi-agora span{font-size:.72rem;color:var(--sub);font-weight:600}.bi-agora b{font-size:1.2rem}
+.bi-agora .zero{opacity:.45}
+.bi-tempo{list-style:none;margin:0;padding:0;max-height:520px;overflow:auto}
+.bi-tempo li{display:flex;gap:12px;padding:8px 0 8px 2px;position:relative}
+.bi-tempo li:not(:last-child)::before{content:'';position:absolute;left:17px;top:38px;bottom:-6px;width:2px;background:#e2e8f0}
+.bi-tempo .ic{width:32px;height:32px;flex:0 0 32px;border-radius:50%;background:#f1f5f9;display:grid;place-items:center;font-size:.95rem}
+.bi-tempo .quando{font-size:.72rem;color:var(--sub)}
+@media (max-width:860px){.bi-barra{grid-template-columns:1fr 56px}.bi-barra .trilho{grid-column:1/-1;order:3}.bi-agora{grid-template-columns:repeat(2,1fr)}.bi-busca{flex-direction:column;align-items:stretch}}
+.bi-filtros .campo{flex:0 0 220px}
