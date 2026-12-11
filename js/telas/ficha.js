@@ -87,7 +87,7 @@ function configurarCustoMinuto(v, depois) {
 // ===================== Ficha do produto em tela única ("telão") =====================
 // Igual ao app de Engenharia do Apps Script: tudo aberto e editável, "+" para incluir linhas,
 // custo recalculado enquanto digita e "Salvar tudo" grava só as seções alteradas.
-const SECOES = { prod: 'Informações', ficha: 'Ficha do produto', med: 'Medidas', comp: 'Composição', mat: 'Materiais', rot: 'Processos' };
+const SECOES = { prod: 'Informações', cores: 'Cores', ficha: 'Ficha do produto', med: 'Medidas', comp: 'Composição', mat: 'Materiais', rot: 'Processos' };
 let st = null;             // estado da ficha aberta
 let sairSemSalvar = null;  // listener de beforeunload
 
@@ -106,7 +106,7 @@ function podeSair() { return !st?.sujo.size || window.confirm('Há alterações 
 async function detalhe(el) {
   const pode = tem('cadastros');
   const cad = await cadastros(db);
-  const [[custo], fichaArr, roteiro, ft, medidas, mps, comp, todos, forn] = await Promise.all([
+  const [[custo], fichaArr, roteiro, ft, medidas, mps, comp, todos, forn, pcores, paisDe, tipos] = await Promise.all([
     ler(db.from('v_custo_produto').select('*').eq('produto_id', produtoId)),
     ler(db.from('fichas_produto').select('*').eq('produto_id', produtoId)),
     ler(db.from('produto_processos').select('*, processos(nome)').eq('produto_id', produtoId).order('sequencia')),
@@ -116,6 +116,9 @@ async function detalhe(el) {
     ler(db.from('composicao').select('*').eq('produto_id', produtoId).order('id')),
     ler(db.from('v_custo_produto').select('produto_id, produto, codigo, codigo_estoque, custo_mp, tempo_seg, custo_interno, valor_faccao, ativo').order('produto')),
     ler(db.from('fornecedores').select('id, nome, ativo').order('nome')),
+    ler(db.from('produto_cores').select('cor_id').eq('produto_id', produtoId)),
+    ler(db.from('composicao').select('produto_id, qtd, ativo').eq('componente_id', produtoId)),
+    ler(db.from('tipos_produto').select('*').order('ordem')),
   ]);
   const prod = cad.produtos.find(p => p.id === produtoId);
   if (!prod) { produtoId = null; return render(el); }
@@ -125,7 +128,8 @@ async function detalhe(el) {
   const mpPorId = new Map(mps.map(m => [m.id, m]));
   st = {
     sujo: new Set(), salvando: false, pode, tams, porId, mpPorId, mps, forn, cm: Number(custo.custo_minuto || 0),
-    prod: { nome: prod.nome, preco: prod.preco, valor_faccao: prod.valor_faccao, estamparia_apos: prod.estamparia_apos, obs: prod.obs },
+    prod: { nome: prod.nome, prefixo: prod.prefixo || '', preco: prod.preco, valor_faccao: prod.valor_faccao, estamparia_apos: prod.estamparia_apos, obs: prod.obs },
+    cores: new Set(pcores.map(c => c.cor_id)), coresTodas: cad.cores, filtroCor: '',
     ficha: { referencia: fp.referencia || '', criacao: fp.criacao || '', pilotagem: fp.pilotagem || '', grade: fp.grade || '', info_corte: fp.info_corte || '', obs: fp.obs || '' },
     med: medidas.map(m => ({ id: m.id, descricao: m.descricao, v: { ...(m.medidas || {}) } })),
     comp: comp.map(c => ({ id: c.id, componente_id: c.componente_id, qtd: c.qtd, ativo: c.ativo })),
@@ -149,13 +153,19 @@ async function detalhe(el) {
     <section class="card fs-sec" data-secao="prod"><div class="linha1"><h2><span class="secao-num">1</span>Informações do produto</h2></div>
       <div class="grade g4">
         <label class="campo" style="grid-column:span 2">Nome do produto${inp('prod', 'nome', st.prod.nome, 'required')}</label>
-        <label class="campo">Código de produção<input class="inp" value="${h(prod.codigo || '')}" disabled title="Gerado no cadastro; não muda"></label>
+        <label class="campo">Tipo do produto<select class="inp" data-s="prod" data-k="prefixo" ${dis}><option value="">—</option>${tipos.map(t => `<option value="${t.prefixo}" ${t.prefixo === st.prod.prefixo ? 'selected' : ''}>${t.prefixo} — ${h(t.nome)}</option>`).join('')}</select></label>
+        <label class="campo">Código de produção<input class="inp" value="${h(prod.codigo || '')}" disabled title="${prod.codigo ? 'Gerado no cadastro; não muda' : 'Produto filho: sai sozinho (tipo + código de estoque do pai) quando o produto entra na composição de um pai'}"></label>
         <label class="campo">Código de estoque<input class="inp" value="${h(prod.codigo_estoque || '')}" disabled title="Gerado no cadastro; não muda"></label>
         <label class="campo">Preço de venda (R$)${inp('prod', 'preco', st.prod.preco, 'type="number" step="0.01" min="0"')}</label>
         <label class="campo">Valor pago à facção/peça (R$)${inp('prod', 'valor_faccao', st.prod.valor_faccao, 'type="number" step="0.01" min="0"')}</label>
         <label class="campo">Estamparia após produção?<select class="inp" data-s="prod" data-k="estamparia_apos" ${dis}><option value="1" ${st.prod.estamparia_apos ? 'selected' : ''}>SIM</option><option value="0" ${st.prod.estamparia_apos ? '' : 'selected'}>NÃO</option></select></label>
         <label class="campo">Observação${inp('prod', 'obs', st.prod.obs)}</label>
       </div></section>
+
+    <section class="card fs-sec" data-secao="cores"><div class="linha1"><h2><span class="secao-num">1b</span>Cores do produto <span class="chip" id="n-cores"></span></h2>
+      <label class="campo" style="margin:0;min-width:220px"><input class="inp" id="filtro-cor" placeholder="Filtrar cores…"></label></div>
+      <p class="muted peq" style="margin-top:-4px">Cores em que este produto é feito. Toda cor marcada aparece no estoque, mesmo zerada.</p>
+      <div id="lista-cores" class="cores-grade" style="display:flex;flex-wrap:wrap;gap:6px 14px"></div></section>
 
     <section class="card fs-sec" data-secao="ficha"><div class="linha1"><h2><span class="secao-num">2</span>Ficha do produto</h2></div>
       <div class="fs-ficha"><div class="fotos" style="margin-top:0">${fotoSlot(fp, 'frente', pode)}${fotoSlot(fp, 'costas', pode)}</div>
@@ -172,8 +182,10 @@ async function detalhe(el) {
     <section class="card fs-sec" data-secao="med"><div class="linha1"><h2><span class="secao-num">3</span>Ficha de medidas <span class="muted peq">(cm)</span></h2>${pode ? '<button class="btn peq" data-add="med">+ Adicionar medida</button>' : ''}</div>
       <div class="tabela-wrap"><table class="fs-tab"><thead><tr><th>Descrição</th>${tams.map(t => `<th class="n" style="width:110px">${h(t)}</th>`).join('')}<th style="width:44px"></th></tr></thead><tbody id="tb-med"></tbody></table></div></section>
 
-    <section class="card fs-sec" data-secao="comp"><div class="linha1"><h2><span class="secao-num">4</span>Composição do produto <span class="chip">opcional</span></h2>${pode ? '<button class="btn peq" data-add="comp">+ Adicionar componente</button>' : ''}</div>
-      <p class="muted peq" style="margin-top:-4px">Para conjuntos e kits (ex.: TOP CAROL + SHORT CAROL = CONJUNTO CAROL). Materiais e processos ficam na ficha de cada componente; o custo do conjunto soma componente × quantidade.</p>
+    <section class="card fs-sec" data-secao="comp"><div class="linha1"><h2><span class="secao-num">4</span>Produto pai e filhos (composição) <span class="chip">opcional</span></h2>${pode ? '<button class="btn peq" data-add="comp">+ Adicionar componente</button>' : ''}</div>
+      <p class="muted peq" style="margin-top:-4px">O produto pai é o que a loja vende (ex.: CONJUNTO CAROL); os filhos são o que a produção faz (TOP CAROL + SHORT CAROL). Produto sem filhos é pai dele mesmo.
+        Filho sem código ganha o código tipo + código de estoque do pai (CJ012 → TP012 / SH012). Na produção (corte) só aparecem os filhos e os produtos sem filhos.</p>
+      ${paisDe.length ? `<p class="peq" style="margin:0 0 8px">Este produto é <b>filho</b> de: ${paisDe.map(x => { const pp = st.porId.get(x.produto_id) || {}; return `<a href="#" data-abrir="${x.produto_id}">${h((pp.codigo ? pp.codigo + ' — ' : '') + (pp.produto || '#' + x.produto_id))}</a>${x.ativo ? '' : ' (inativo)'}`; }).join(', ')}</p>` : ''}
       <div class="tabela-wrap"><table class="fs-tab"><thead><tr><th>Componente</th><th class="n" style="width:110px">Qtd</th><th class="n">MP</th><th class="n">Tempo</th><th class="n">Custo interno</th><th style="width:90px">Ativo</th><th style="width:44px"></th></tr></thead><tbody id="tb-comp"></tbody></table></div></section>
 
     <section class="card fs-sec" data-secao="mat"><div class="linha1"><h2><span class="secao-num">5</span>Ficha de materiais</h2>
@@ -189,7 +201,12 @@ async function detalhe(el) {
 
     ${pode ? `<div class="fs-rodape"><span id="fs-status"></span><button class="btn" id="fs-descartar">Descartar alterações</button><button class="btn acento" id="fs-salvar">💾 Salvar tudo <span class="muted peq" style="color:inherit;opacity:.8">(Ctrl+S)</span></button></div>` : ''}`;
 
-  desenharMed(); desenharComp(); desenharMat(); desenharRot(); totais(); if (pode) pintarSujo();
+  desenharMed(); desenharComp(); desenharMat(); desenharRot(); desenharCores(); totais(); if (pode) pintarSujo();
+  el.querySelector('#filtro-cor').oninput = (e) => { st.filtroCor = e.target.value; desenharCores(); };
+  el.querySelector('#lista-cores').addEventListener('change', (e) => {
+    const cb = e.target.closest('[data-cor]'); if (!cb) return;
+    const id = +cb.dataset.cor; cb.checked ? st.cores.add(id) : st.cores.delete(id); sujo('cores'); desenharCores();
+  });
 
   // edição dos campos simples e das linhas (sem redesenhar a tela, para não perder o foco)
   el.addEventListener('input', (e) => {
@@ -263,6 +280,14 @@ function desenharMed() {
     <td><input class="inp" data-s="med" data-i="${i}" data-k="descricao" value="${h(m.descricao)}" placeholder="Ex.: CAVA DOBRADA" ${dis()}></td>
     ${st.tams.map(t => `<td><input class="inp n" data-s="med" data-i="${i}" data-k="t_${h(t)}" value="${h(m.v[t] ?? '')}" ${dis()}></td>`).join('')}<td>${rmBtn('med', i)}</td></tr>`).join('')
     || `<tr><td colspan="${st.tams.length + 2}" class="vazio">Nenhuma medida. Use “+ Adicionar medida”.</td></tr>`;
+}
+function desenharCores() {
+  const f = (st.filtroCor || '').trim().toUpperCase();
+  const todas = st.coresTodas.filter(c => c.ativo || st.cores.has(c.id));
+  const lista = todas.filter(c => !f || c.nome.toUpperCase().includes(f))
+    .sort((a, b) => (st.cores.has(b.id) - st.cores.has(a.id)) || a.nome.localeCompare(b.nome));
+  document.getElementById('lista-cores').innerHTML = lista.map(c => `<label class="peq" style="min-width:150px"><input type="checkbox" data-cor="${c.id}" ${st.cores.has(c.id) ? 'checked' : ''} ${st.pode ? '' : 'disabled'}> ${st.cores.has(c.id) ? `<b>${h(c.nome)}</b>` : h(c.nome)}</label>`).join('') || '<span class="muted peq">Nenhuma cor.</span>';
+  document.getElementById('n-cores').textContent = `${st.cores.size} cor(es)`;
 }
 function desenharComp() {
   const opc = [...st.porId.values()].filter(x => x.produto_id !== produtoId && x.ativo);
@@ -377,7 +402,7 @@ async function salvarTudo(el) {
   const ok = [], falha = (sec, e) => { throw new Error(`${SECOES[sec]}: ${msgErro(e)}`); };
   try {
     if (st.sujo.has('prod')) {
-      const d = { nome: st.prod.nome.trim().toUpperCase().replace(/\s+/g, ' '), preco: st.prod.preco === '' || st.prod.preco == null ? null : Number(st.prod.preco),
+      const d = { nome: st.prod.nome.trim().toUpperCase().replace(/\s+/g, ' '), prefixo: st.prod.prefixo || null, preco: st.prod.preco === '' || st.prod.preco == null ? null : Number(st.prod.preco),
         valor_faccao: st.prod.valor_faccao === '' || st.prod.valor_faccao == null ? null : Number(st.prod.valor_faccao), estamparia_apos: !!st.prod.estamparia_apos, obs: st.prod.obs || null };
       const { error } = await db.from('produtos').update(d).eq('id', produtoId); if (error) falha('prod', error);
       ok.push('prod'); limparCache();
@@ -399,6 +424,7 @@ async function salvarTudo(el) {
       return { produto_id: produtoId, descricao: m.descricao.trim().toUpperCase(), medidas: v, ordem: i + 1 };
     }));
     if (st.sujo.has('comp')) await regravar('comp', 'composicao', st.comp.filter(c => c.componente_id).map(c => ({ produto_id: produtoId, componente_id: c.componente_id, qtd: Number(c.qtd), ativo: !!c.ativo })));
+    if (st.sujo.has('cores')) await regravar('cores', 'produto_cores', [...st.cores].map(cor_id => ({ produto_id: produtoId, cor_id })));
     if (st.sujo.has('mat')) await regravar('mat', 'ficha_tecnica', st.mat.filter(l => l.materia_prima_id).map(l => ({ produto_id: produtoId, materia_prima_id: l.materia_prima_id, consumo: Number(l.consumo), obs: l.obs || null })));
     if (st.sujo.has('rot')) {
       const cad = await cadastros(db), porNome = new Map(cad.processos.map(p => [p.nome.toUpperCase(), p.id]));

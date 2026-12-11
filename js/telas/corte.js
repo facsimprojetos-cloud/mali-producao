@@ -104,10 +104,12 @@ function linhaTam(cad, v = {}) {
 export async function formCorte(cad, c, depois) {
   const editar = !!(c && c.id);
   const pedidos = await ler(db.from('v_pedidos').select('id,numero,cliente').eq('status', 'Aberto').order('numero', { ascending: false }));
+  // produto pai (tem filhos na composição) não vai para a produção: corta-se os filhos
+  const pais = new Set((await ler(db.from('composicao').select('produto_id').eq('ativo', true))).map(x => x.produto_id));
   const corpo = `
     <form id="fc" class="grade">
       <div class="grade g3">
-        <label class="campo">Produto<select name="produto" required>${opcoes(cad.produtos.filter(p => p.ativo || p.id === c?.produto_id), c?.produto_id)}</select></label>
+        <label class="campo">Produto<select name="produto" required>${opcoes(cad.produtos.filter(p => (p.ativo && !pais.has(p.id)) || p.id === c?.produto_id), c?.produto_id)}</select></label>
         <label class="campo">Destino após o corte<select name="destino">
           <option value="PRODUÇÃO" ${c?.destino !== 'ESTAMPARIA' ? 'selected' : ''}>Direto para produção</option>
           <option value="ESTAMPARIA" ${c?.destino === 'ESTAMPARIA' ? 'selected' : ''}>Estampar antes de costurar</option></select></label>
