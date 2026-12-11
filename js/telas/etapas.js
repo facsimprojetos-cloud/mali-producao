@@ -63,10 +63,10 @@ export async function render(el, rota) {
           : `Lote ${h(k)} · ${h(x0.produto)} · ${num(tot)} peças · ${itens.length} sublotes`;
         return `<tr class="grupo" data-toggle="${h(k)}" style="cursor:pointer"><td colspan="${ncol}"><span class="seta">${aberto(k) ? '▾' : '▸'}</span> ${tit}${nm ? ` · <b>${nm} selecionado(s)</b>` : ''}
           ${sel ? `<button class="btn peq" data-sel-lote="${h(k)}" style="margin-left:8px">Selecionar lote</button>` : ''}
-          ${porOp && pode ? `<button class="btn pri peq" data-ret-op="${x0.op_lote_id}" style="margin-left:8px">Retorno da OP</button>` : ''}
+          ${porOp && pode ? `<button class="btn pri peq" data-ret-op="${x0.op_lote_id}" style="margin-left:8px">Coletar (retorno da OP)</button>` : ''}
           ${porOp ? `<button class="btn peq" data-imp-op="${x0.op_lote_id}" style="margin-left:4px">🖨 / ✉ OP</button>` : ''}
           ${porOp && sup ? `<button class="btn peq perigo" data-canc-op="${x0.op_lote_id}" style="margin-left:4px">↩</button>` : ''}
-          ${!porOp && !concl && pode && tipo !== 'ESTAMPARIA' && (itens.length > 1 || tipo === 'FINALIZAÇÃO') ? `<button class="btn pri peq" data-fim-lote="${h(k)}" style="margin-left:8px">${tipo === 'FINALIZAÇÃO' ? 'Enviar lote todo' : '✔ Concluir lote todo'}</button>` : ''}</td></tr>
+          ${!porOp && !concl && pode && tipo !== 'ESTAMPARIA' && (itens.length > 1 || tipo === 'FINALIZAÇÃO') ? `<button class="btn pri peq" data-fim-lote="${h(k)}" style="margin-left:8px">${tipo === 'FINALIZAÇÃO' ? 'Enviar lote todo' : '✔ Lançar lote'}</button>` : ''}</td></tr>
         ${itens.map(x => `<tr data-do="${h(k)}" ${aberto(k) ? '' : 'hidden'}>
           ${sel ? `<td><input type="checkbox" data-mk="${x.id}" ${marcados.has(x.id) ? 'checked' : ''}></td>` : ''}
           <td class="forte">${h(x.sublote)}${porOp ? `<div class="muted peq">${h(x.produto)}</div>` : ''}</td><td>${h(x.cor)}</td><td>${h(x.tamanho)}</td><td class="n forte">${num(x.qtd)}</td>
@@ -74,7 +74,7 @@ export async function render(el, rota) {
           ${concl ? `<td class="n">${num(x.qtd_aprovada)}</td><td class="n">${num(x.qtd_conserto)}</td><td class="n">${num(x.qtd_perda)}</td><td>${x.destino ? chip(rotDestino(x.destino)) : '—'}</td>`
             : `<td>${h(x.responsavel || '')}</td>`}
           <td><div class="acoes">
-            ${pode && !x.fim && tipo === 'INSPEÇÃO' ? `<button class="btn pri peq" data-fim="${x.id}">✔ Concluir</button>` : ''}
+            ${pode && !x.fim && tipo === 'INSPEÇÃO' ? `<button class="btn pri peq" data-fim="${x.id}">✔ Lançar</button>` : ''}
             ${pode && !x.fim && tipo === 'FINALIZAÇÃO' ? `<button class="btn peq" data-env="${x.id}" data-dest="ESTAMPARIA">→ Estamparia</button><button class="btn pri peq" data-env="${x.id}" data-dest="ESTOQUE">→ Estoque</button>` : ''}
             ${sup && x.fim ? `<button class="btn peq perigo" data-est="${x.id}" title="Estornar conclusão">↩</button>` : ''}
           </div></td></tr>`).join('')}`;
@@ -154,20 +154,23 @@ async function concluir(itens, depois) {
         ${semFac ? `<label class="campo">Facção do conserto<select name="fac">${opcoes(cad.faccoes.filter(f => f.ativo), null)}</select></label>` : ''}
         <label class="campo">Observação<input name="obs"></label>
       </div>
-      ${semFac ? '' : '<p class="muted peq">Peças para conserto voltam para a facção de onde vieram.</p>'}
+      <p class="muted peq">Pode lançar só parte das peças: o que não for lançado continua aqui em saldo. ${semFac ? '' : 'Peças para conserto voltam para a facção de onde vieram.'}</p>
     </form>`,
     botoes: [{ texto: 'Cancelar' }, { texto: 'Concluir', classe: 'pri', acao: async (m) => {
       const f = m.querySelector('#fe');
       const linhas = itens.map(i => { const tr = f.querySelector(`[data-it="${i.id}"]`), v = (k) => +tr.querySelector(`[data-k=${k}]`).value || 0; return { i, ap: v('ap'), co: v('co'), pe: v('pe') }; });
-      const ruim = linhas.find(l => l.ap + l.co + l.pe !== l.i.qtd);
-      if (ruim) { toast(`${ruim.i.sublote}: aprovadas + conserto + perda deve ser ${ruim.i.qtd}.`, 'erro'); return false; }
+      const ruim = linhas.find(l => l.ap < 0 || l.co < 0 || l.pe < 0 || l.ap + l.co + l.pe > l.i.qtd);
+      if (ruim) { toast(`${ruim.i.sublote}: aprovadas + conserto + perda não pode passar de ${ruim.i.qtd}.`, 'erro'); return false; }
+      const lancar = linhas.filter(l => l.ap + l.co + l.pe > 0);
+      if (!lancar.length) { toast('Informe a quantidade de ao menos um sublote.', 'erro'); return false; }
+      const saldo = lancar.reduce((a, l) => a + l.i.qtd - l.ap - l.co - l.pe, 0);
       if (semFac && linhas.some(l => l.co > 0 && !l.i.faccao_id) && !f.fac.value) { toast('Escolha a facção que fará o conserto.', 'erro'); return false; }
-      for (const l of linhas) {
+      for (const l of lancar) {
         const ok = await chamar(db, 'concluir_etapa', { p_etapa_id: l.i.id, p_aprovada: l.ap, p_conserto: l.co, p_perda: l.pe, p_destino: l.ap > 0 ? f.dest.value : null,
           p_faccao_conserto: l.co > 0 && !l.i.faccao_id ? +f.fac.value : null, p_obs: f.obs.value || null });
         if (!ok) { depois(); return false; }
       }
-      toast(varios ? `${linhas.length} sublotes concluídos.` : 'Concluído.', 'ok'); depois();
+      toast(`${lancar.length} lançamento(s) registrado(s).${saldo ? ` ${saldo} peça(s) continuam em saldo na ${TITULO[x.tipo].toLowerCase()}.` : ''}`, 'ok'); depois();
     } }]
   });
 }
@@ -237,16 +240,18 @@ async function retornoOp(itens, depois) {
   const destinos = todosCorte ? [['FACÇÃO', 'Liberar para costura (facção)'], ['FINALIZAÇÃO', 'Revisão e Embalagem']] : [['FINALIZAÇÃO', 'Revisão e Embalagem'], ['ESTOQUE', 'Estoque (pronto)']];
   modal({
     titulo: `Retorno da OP ${x.op_numero}`, largo: true,
-    corpo: `<form id="fr"><div class="tabela-wrap"><table><thead><tr><th>Lote</th><th>Sublote</th><th>Cor</th><th>Tam.</th><th class="n">Enviado</th><th class="n">Estampadas</th><th class="n">Perda</th></tr></thead>
+    corpo: `<form id="fr"><div class="tabela-wrap"><table><thead><tr><th>Lote</th><th>Sublote</th><th>Cor</th><th>Tam.</th><th class="n">Na OP</th><th class="n">Coletadas</th><th class="n">Perda</th></tr></thead>
       <tbody>${itens.map(i => `<tr data-it="${i.id}"><td>${h(i.lote)}</td><td class="forte">${h(i.sublote)}</td><td>${h(i.cor)}</td><td>${h(i.tamanho)}</td><td class="n">${num(i.qtd)}</td>
         <td class="n"><input class="inp num" type="number" data-k="ok" min="0" max="${i.qtd}" value="${i.qtd}"></td>
         <td class="n"><input class="inp num" type="number" data-k="pe" min="0" max="${i.qtd}" value="0"></td></tr>`).join('')}</tbody></table></div>
-      <label class="campo" style="margin-top:10px;max-width:320px">Destino das peças estampadas<select name="dest">${destinos.map(([k, r]) => `<option value="${k}">${r}</option>`).join('')}</select></label></form>`,
+      <p class="muted peq" style="margin-top:8px">Coleta parcial: lance só o que voltou agora; o restante continua na OP.</p>
+      <label class="campo" style="margin-top:6px;max-width:320px">Destino das peças estampadas<select name="dest">${destinos.map(([k, r]) => `<option value="${k}">${r}</option>`).join('')}</select></label></form>`,
     botoes: [{ texto: 'Cancelar' }, { texto: 'Registrar retorno', classe: 'pri', acao: async (m) => {
       const f = m.querySelector('#fr');
       const its = itens.map(i => { const tr = f.querySelector(`[data-it="${i.id}"]`); return { i, ok: +tr.querySelector('[data-k=ok]').value || 0, pe: +tr.querySelector('[data-k=pe]').value || 0 }; });
-      const ruim = its.find(l => l.ok + l.pe !== l.i.qtd);
-      if (ruim) { toast(`${ruim.i.sublote}: estampadas + perda deve ser ${ruim.i.qtd}.`, 'erro'); return false; }
+      const ruim = its.find(l => l.ok < 0 || l.pe < 0 || l.ok + l.pe > l.i.qtd);
+      if (ruim) { toast(`${ruim.i.sublote}: coletadas + perda não pode passar de ${ruim.i.qtd}.`, 'erro'); return false; }
+      if (!its.some(l => l.ok + l.pe > 0)) { toast('Informe a quantidade coletada de ao menos um sublote.', 'erro'); return false; }
       if (!await chamar(db, 'retorno_op_estampa_lote', { p_op_id: x.op_lote_id, p_itens: its.map(l => ({ etapa_id: l.i.id, ok: l.ok, perda: l.pe })), p_destino: f.dest.value })) return false;
       toast('Retorno da OP registrado.', 'ok'); depois();
     } }]
