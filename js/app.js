@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202612111700'; // atualizar a cada publicação
+const VERSAO = '202612111730'; // atualizar a cada publicação
 import { h, toast } from './util.js';
 
 export const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -29,7 +29,6 @@ const ROTAS = [
   { hash: '#/producao', nome: 'Produção Interna', ico: '⏱️', modulo: 'producao', perfis: ['producao'] },
   { hash: '#/inspecao', nome: 'Inspeção', ico: '🔍', modulo: 'etapas', tipo: 'INSPEÇÃO', perfis: ['qualidade'] },
   { hash: '#/estamparia', nome: 'Estamparia', ico: '🎨', modulo: 'etapas', tipo: 'ESTAMPARIA', perfis: ['estamparia', 'qualidade'] },
-  { hash: '#/finalizacao', nome: 'Revisão e Embalagem', ico: '🪡', modulo: 'etapas', tipo: 'FINALIZAÇÃO', perfis: ['qualidade'] },
   { grupo: 'Estoque e entrega' },
   { hash: '#/estoque', nome: 'Estoque', ico: '🏬', modulo: 'estoque', perfis: ['estoque', 'estamparia'] },
   { hash: '#/expedicao', nome: 'Expedição', ico: '🚚', modulo: 'expedicao', perfis: ['estoque', 'comercial'] },

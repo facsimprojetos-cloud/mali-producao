@@ -2,21 +2,21 @@ import { db, tem } from '../app.js';
 import { EMPRESA } from '../config.js';
 import { h, num, data, dataHora, chip, modal, chamar, ler, cadastros, opcoes, toast, pedirTexto, contem, formModal, ops, DESTINOS, imprimirHtml, hojeISO } from '../util.js';
 
-// Fluxo da produção: Retorno da facção → Inspeção → (Estamparia por OP) → Revisão e Embalagem → Estoque
+// Fluxo da produção: Retorno da facção → Inspeção → Estamparia (OP) ou Estoque semi-acabado (liso); Estamparia → Estoque (estampado)
 const estado = {};   // por tipo: { aba, busca }
 const abertos = new Set(); // lotes/OPs expandidos (por padrão minimizados)
 const marcados = new Set(); // etapas de estamparia selecionadas para a OP
 const TITULO = { 'ESTAMPARIA': 'Estamparia', 'FINALIZAÇÃO': 'Revisão e Embalagem', 'INSPEÇÃO': 'Inspeção' };
 const DESCR = {
-  'INSPEÇÃO': 'O lote entra aqui assim que a Gestão de Facção lança o retorno. Na conclusão: aprovadas seguem para Revisão e Embalagem ou Estamparia; defeito volta para conserto na facção de origem.',
-  'ESTAMPARIA': 'Chega aqui o que a Inspeção ou a Revisão mandou estampar. Selecione os sublotes e gere a OP de estamparia (envio por e-mail). Quando a OP voltar, lance o retorno: as peças voltam para Revisão e Embalagem.',
+  'INSPEÇÃO': 'O lote entra aqui assim que a Gestão de Facção lança o retorno. Pode lançar parte das peças: aprovadas vão para a Estamparia ou para o Estoque semi-acabado (liso); defeito volta para conserto na facção de origem; o restante fica em saldo.',
+  'ESTAMPARIA': 'Chega aqui o que a Inspeção mandou estampar. Selecione os sublotes e gere a OP (envio por e-mail). A coleta pode ser parcial: o que voltar vai para o Estoque semi-acabado (estampado). As OPs feitas a partir do estoque liso ficam na aba "OPs do estoque".',
   'FINALIZAÇÃO': 'Estoque de peça lisa (semiacabada). Envie o que for preciso para a Estamparia ou, revisado e embalado, para o Estoque. Dá para enviar só uma parte: o restante continua aqui.',
 };
 
 export async function render(el, rota) {
   const tipo = rota.tipo;
   const abas = tipo === 'ESTAMPARIA'
-    ? [['aguardando', 'Aguardando OP'], ['andamento', 'Na estamparia (OPs)'], ['concluidas', 'Concluídas']]
+    ? [['aguardando', 'Aguardando OP'], ['andamento', 'Na estamparia (OPs)'], ['ops', 'OPs do estoque'], ['concluidas', 'Concluídas']]
     : [['andamento', tipo === 'INSPEÇÃO' ? 'Em inspeção' : 'Em revisão'], ['concluidas', 'Concluídas']];
   const st = estado[tipo] ||= { aba: abas[0][0], busca: '' };
   const perfil = tipo === 'ESTAMPARIA' ? 'estamparia' : 'qualidade';
@@ -128,9 +128,8 @@ const rotDestino = (d) => d === 'FACÇÃO' ? 'Liberado p/ costura' : DESTINOS[d]
 
 // Destinos por etapa: Inspeção → Revisão e Embalagem ou Estamparia; Revisão → Estoque (ou Estamparia)
 function destinosDe(tipo, origemCorte) {
-  if (tipo === 'INSPEÇÃO') return [['FINALIZAÇÃO', 'Revisão e Embalagem'], ['ESTAMPARIA', 'Estamparia']];
-  if (tipo === 'FINALIZAÇÃO') return [['ESTOQUE', 'Estoque (pronto)'], ['ESTAMPARIA', 'Estamparia']];
-  return origemCorte ? [['FACÇÃO', 'Liberar para costura (facção)'], ['FINALIZAÇÃO', 'Revisão e Embalagem']] : [['FINALIZAÇÃO', 'Revisão e Embalagem'], ['ESTOQUE', 'Estoque (pronto)']];
+  if (tipo === 'INSPEÇÃO') return [['ESTOQUE', 'Estoque semi-acabado (liso)'], ['ESTAMPARIA', 'Estamparia']];
+  return origemCorte ? [['FACÇÃO', 'Liberar para costura (facção)']] : [['ESTOQUE', 'Estoque semi-acabado (estampado)']];
 }
 
 // Conclui um ou vários sublotes (lote todo). Conserto vai sempre para a facção de origem.
@@ -237,7 +236,7 @@ function imprimirOp(o, lotes, tot) {
 
 async function retornoOp(itens, depois) {
   const x = itens[0], todosCorte = itens.every(i => i.origem === 'CORTE');
-  const destinos = todosCorte ? [['FACÇÃO', 'Liberar para costura (facção)'], ['FINALIZAÇÃO', 'Revisão e Embalagem']] : [['FINALIZAÇÃO', 'Revisão e Embalagem'], ['ESTOQUE', 'Estoque (pronto)']];
+  const destinos = todosCorte ? [['FACÇÃO', 'Liberar para costura (facção)']] : [['ESTOQUE', 'Estoque semi-acabado (estampado)']];
   modal({
     titulo: `Retorno da OP ${x.op_numero}`, largo: true,
     corpo: `<form id="fr"><div class="tabela-wrap"><table><thead><tr><th>Lote</th><th>Sublote</th><th>Cor</th><th>Tam.</th><th class="n">Na OP</th><th class="n">Coletadas</th><th class="n">Perda</th></tr></thead>
@@ -266,17 +265,18 @@ async function renderOps(el, rota, cabHtml, ligar, st) {
   el.innerHTML = `${cabHtml}
     <div class="tabela-wrap"><table><thead><tr><th>OP</th><th>Data</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Qtd</th><th>Estampa</th><th>Pedido</th><th>Previsão</th><th>Status</th><th></th></tr></thead>
     <tbody>${lista.map(o => `<tr><td class="forte">${o.numero}</td><td>${data(o.data)}</td><td>${h(o.produto)}</td><td>${h(o.cor)}</td><td>${h(o.tamanho)}</td>
-      <td class="n">${num(o.qtd)}${o.retorno_em ? ` <span class="muted peq">(${o.qtd_retorno} ok)</span>` : ''}</td><td>${h(o.estampa || '')}</td><td>${o.pedido_numero || ''}</td>
+      <td class="n">${num(o.qtd)}${o.qtd_retorno || o.qtd_perda ? ` <span class="muted peq">(${num(o.qtd_retorno || 0)} coletadas${o.qtd_perda ? `, ${num(o.qtd_perda)} perda` : ''})</span>` : ''}</td><td>${h(o.estampa || '')}</td><td>${o.pedido_numero || ''}</td>
       <td>${data(o.previsao)}</td><td>${chip(o.status, o.status === 'Concluída' ? 'ok' : o.status === 'Atrasada' ? 'erro' : 'alerta')}</td>
-      <td><div class="acoes">${pode && !o.retorno_em ? `<button class="btn pri peq" data-ret="${o.id}">Retorno</button>` : ''}
+      <td><div class="acoes">${pode && !o.retorno_em ? `<button class="btn pri peq" data-ret="${o.id}">Coletar</button>` : ''}
         ${sup ? `<button class="btn peq perigo" data-canc="${o.id}">↩</button>` : ''}</div></td></tr>`).join('') || '<tr><td colspan="11" class="vazio">Nenhuma OP.</td></tr>'}</tbody></table></div>`;
   ligar();
   el.querySelector('#nova-op')?.addEventListener('click', () => novaOp(() => render(el, rota)));
   el.querySelectorAll('[data-ret]').forEach(b => b.onclick = async () => {
     const o = lista.find(x => x.id === b.dataset.ret);
-    const v = await formModal({ titulo: `Retorno da OP ${o.numero}`, texto: `${h(o.produto)} ${h(o.cor)} ${h(o.tamanho)} · ${o.qtd} peças`, botao: 'Registrar retorno', campos: [
-      { k: 'ok', r: 'Peças estampadas (voltam ao estoque)', tipo: 'number', valor: o.qtd, min: 0, max: o.qtd }, { k: 'perda', r: 'Perdidas', tipo: 'number', valor: 0, min: 0, max: o.qtd }],
-      validar: (v) => (v.ok || 0) + (v.perda || 0) !== o.qtd ? `Estampadas + perdidas deve ser ${o.qtd}.` : null });
+    const pend = o.qtd - (o.qtd_retorno || 0) - (o.qtd_perda || 0);
+    const v = await formModal({ titulo: `Coletar OP ${o.numero}`, texto: `${h(o.produto)} ${h(o.cor)} ${h(o.tamanho)} · ${pend} peça(s) na estamparia. Pode coletar só uma parte: o restante continua na OP.`, botao: 'Registrar coleta', campos: [
+      { k: 'ok', r: 'Peças estampadas (vão para o estoque estampado)', tipo: 'number', valor: pend, min: 0, max: pend }, { k: 'perda', r: 'Perdidas', tipo: 'number', valor: 0, min: 0, max: pend }],
+      validar: (v) => { const t = (v.ok || 0) + (v.perda || 0); return t < 1 || t > pend ? `Coletadas + perdidas entre 1 e ${pend}.` : null; } });
     if (v && await chamar(db, 'concluir_op_estamparia', { p_op_id: o.id, p_qtd: v.ok || 0, p_perda: v.perda || 0 })) { toast('Retorno registrado.', 'ok'); render(el, rota); }
   });
   el.querySelectorAll('[data-canc]').forEach(b => b.onclick = async () => {
@@ -288,7 +288,7 @@ async function renderOps(el, rota, cabHtml, ligar, st) {
 export async function novaOp(depois, pre = {}) {
   const cad = await cadastros(db);
   const pedidos = await ler(db.from('v_pedidos').select('id,numero,cliente').eq('status', 'Aberto').order('numero', { ascending: false }));
-  const v = await formModal({ titulo: 'Nova OP de estamparia', texto: 'As peças saem do estoque agora e voltam quando a OP retornar.', botao: 'Criar OP', campos: [
+  const v = await formModal({ titulo: 'Nova OP de estamparia', texto: 'As peças saem do estoque liso agora e voltam como estampadas na coleta da OP (aba OPs do estoque da Estamparia).', botao: 'Criar OP', campos: [
     { k: 'produto', r: 'Produto', tipo: 'select', opcoes: ops(cad.produtos, pre.produto_id), valor: pre.produto_id, req: true },
     { k: 'cor', r: 'Cor', tipo: 'select', opcoes: ops(cad.cores, pre.cor_id), valor: pre.cor_id, req: true },
     { k: 'tam', r: 'Tamanho', tipo: 'select', opcoes: ops(cad.tamanhos, pre.tamanho_id), valor: pre.tamanho_id, req: true },

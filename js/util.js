@@ -247,4 +247,4 @@ export function formModal({ titulo, campos, botao = 'Salvar', classe = 'pri', te
 
 // Opções [id, nome] de uma lista de cadastro (só ativos, mais o valor atual)
 export const ops = (lista, atual, rot = 'nome') => lista.filter(x => x.ativo !== false || String(x.id) === String(atual)).map(x => [x.id, x[rot]]);
-export const DESTINOS = { 'INSPEÇÃO': 'Inspeção', 'ESTAMPARIA': 'Estamparia', 'FINALIZAÇÃO': 'Revisão e Embalagem', 'ESTOQUE': 'Estoque (pronto)' };
+export const DESTINOS = { 'INSPEÇÃO': 'Inspeção', 'ESTAMPARIA': 'Estamparia', 'FINALIZAÇÃO': 'Revisão e Embalagem', 'ESTOQUE': 'Estoque semi-acabado' };

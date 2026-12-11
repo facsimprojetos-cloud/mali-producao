@@ -21,7 +21,6 @@ export async function render(el) {
       ${kpi('Envios atrasados', num(p.envios_atrasados), '#/faccao', p.envios_atrasados ? 'erro' : 'ok')}
       ${kpi('Em conserto', num(p.em_conserto), '#/consertos', p.em_conserto ? 'alerta' : '')}
       ${kpi('Na estamparia', num(et['ESTAMPARIA'] || 0), '#/estamparia')}
-      ${kpi('Na finalização', num(et['FINALIZAÇÃO'] || 0), '#/finalizacao')}
       ${kpi('Na inspeção', num(et['INSPEÇÃO'] || 0), '#/inspecao')}
       ${kpi('Peças em estoque', num(p.estoque_total), '#/estoque', 'ok')}
       ${kpi('Expedições pendentes', num(p.expedicoes_pendentes), '#/expedicao')}
