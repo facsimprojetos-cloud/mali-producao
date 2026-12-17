@@ -11,9 +11,10 @@ const CAT = { LISO: 'Liso', ESTAMPADO: 'Estampado' };
 export async function render(el) {
   const pode = tem('estoque') || tem('comercial'), sup = tem('supervisor');
   const podePreco = tem('comercial') || tem('financeiro') || tem('cadastros');
+  const fin = tem('financeiro');
   el.innerHTML = `
-    <div class="cab"><div><h1>Expedição</h1><p>Pedido de saída: junte as peças embaladas (vários produtos), escolha o tipo de saída e feche o pedido — aí sai a folha.
-      Tipo com valor gera a previsão de recebimento; marketplace (loja própria) entra no estoque da loja aguardando conferência.</p></div>
+    <div class="cab"><div><h1>Expedição</h1><p>Pedido de saída: junte as peças embaladas (vários produtos), escolha o tipo de saída e feche o pedido (sai a folha de separação).
+      O financeiro coloca os preços na hora de imprimir o <b>romaneio de entrega</b> — aí entra na previsão de recebimento. Marketplace (loja própria) entra no estoque da loja aguardando conferência.</p></div>
       ${pode ? '<button class="btn acento" id="novo">+ Novo pedido de saída</button>' : ''}</div>
     <div class="abas">
       <button data-a="abertos" class="${aba === 'abertos' ? 'ativo' : ''}">Pedidos abertos</button>
@@ -40,12 +41,46 @@ export async function render(el) {
   const lista = (await ler(q)).filter(s => contem(s, ['numero', 'cliente', 'destinatario', 'tipo_saida', 'obs'], busca));
   alvo.innerHTML = `<div class="tabela-wrap"><table><thead><tr><th>Nº</th><th>Criado</th><th>Tipo de saída</th><th>Cliente / destinatário</th><th class="n">Itens</th><th class="n">Peças</th><th class="n">Valor</th><th>Situação</th><th></th></tr></thead>
     <tbody>${lista.map(s => `<tr><td class="forte">#${s.numero}</td><td class="peq">${dataHora(s.criado_em)}</td><td>${h(s.tipo_saida)}</td><td>${h(s.cliente || s.destinatario || '—')}</td>
-      <td class="n">${num(s.itens)}</td><td class="n">${num(s.pecas)}</td><td class="n">${s.gera_valor ? moeda(s.status === 'Fechado' ? s.valor_previsto : s.valor_itens) : '<span class="muted">sem valor</span>'}</td>
+      <td class="n">${num(s.itens)}</td><td class="n">${num(s.pecas)}</td><td class="n">${!s.gera_valor ? '<span class="muted">sem valor</span>' : s.precos_em ? moeda(s.valor_previsto) : (s.status === 'Fechado' ? chip('preço a definir', 'alerta') : '—')}</td>
       <td>${chip(s.status, COR[s.status])}${s.loja_aguardando ? ' ' + chip('loja: aguardando conferência', 'info') : ''}</td>
-      <td><div class="acoes"><button class="btn peq pri" data-abrir="${s.id}">Abrir</button>${s.status === 'Fechado' ? `<button class="btn peq" data-folha="${s.id}">🖨 Folha</button>` : ''}</div></td></tr>`).join('')
+      <td><div class="acoes"><button class="btn peq pri" data-abrir="${s.id}">Abrir</button>${s.status === 'Fechado' ? `<button class="btn peq" data-folha="${s.id}">🖨 Folha</button>` : ''}
+        ${s.status === 'Fechado' && fin ? `<button class="btn peq acento" data-rom="${s.id}">💲 Romaneio</button>` : ''}</div></td></tr>`).join('')
       || `<tr><td colspan="9" class="vazio">${aba === 'abertos' ? 'Nenhum pedido aberto. Envie peças embaladas pela tela de Embalagem ou crie um pedido novo.' : 'Nenhum pedido.'}</td></tr>`}</tbody></table></div>`;
   alvo.querySelectorAll('[data-abrir]').forEach(b => b.onclick = () => abrirPedido(b.dataset.abrir, () => render(el), { pode, sup }));
   alvo.querySelectorAll('[data-folha]').forEach(b => b.onclick = () => folha(b.dataset.folha));
+  alvo.querySelectorAll('[data-rom]').forEach(b => b.onclick = () => romaneio(b.dataset.rom, () => render(el)));
+}
+
+// Financeiro: coloca os preços e imprime o romaneio de entrega (recalcula a previsão de recebimento)
+async function romaneio(id, depois) {
+  const [[s], itens] = await Promise.all([ler(db.from('v_saidas').select('*').eq('id', id)), ler(db.from('v_saida_itens').select('*').eq('saida_id', id).order('produto').order('cor').order('tamanho_ordem'))]);
+  const soma = (m) => itens.reduce((a, i) => a + i.qtd * (+m.querySelector(`[data-pr="${i.id}"]`).value || 0), 0);
+  modal({
+    titulo: `Romaneio de entrega — pedido #${s.numero}`, largo: true,
+    corpo: `<p class="peq">${h(s.tipo_saida)} · ${h(s.cliente || s.destinatario || '—')}${s.gera_valor ? '' : ' · <b>tipo sem valor</b>: o romaneio sai com os preços, mas não entra na previsão de recebimento.'}</p>
+      <div class="tabela-wrap"><table><thead><tr><th>Código</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Qtd</th><th class="n">R$ unit.</th><th class="n">Total</th></tr></thead>
+      <tbody>${itens.map(i => `<tr><td>${h(i.codigo || '')}</td><td>${h(i.produto)}</td><td>${h(i.cor)}</td><td>${h(i.tamanho)}</td><td class="n">${num(i.qtd)}</td>
+        <td class="n"><input class="inp num" type="number" min="0" step="0.01" style="width:100px" data-pr="${i.id}" value="${Number(i.preco_unit) ? Number(i.preco_unit).toFixed(2) : ''}"></td><td class="n" data-tt="${i.id}"></td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="6" class="forte">Total</td><td class="n forte" id="rom-tot"></td></tr></tfoot></table></div>
+      <p class="muted peq">Os campos vêm com o preço da aba "Preços por tipo de saída", quando houver. Pode digitar um preço para todos os itens do mesmo produto e depois ajustar.</p>`,
+    aoAbrir: (m) => {
+      const at = () => { itens.forEach(i => { m.querySelector(`[data-tt="${i.id}"]`).textContent = moeda(i.qtd * (+m.querySelector(`[data-pr="${i.id}"]`).value || 0)); }); m.querySelector('#rom-tot').textContent = moeda(soma(m)); };
+      m.addEventListener('input', (e) => {
+        const inp = e.target.closest('[data-pr]'); if (!inp) return;
+        const it = itens.find(i => i.id === inp.dataset.pr);
+        // mesmo produto ainda sem preço recebe o valor digitado
+        itens.filter(i => i.produto_id === it.produto_id && i.id !== it.id).forEach(i => { const o = m.querySelector(`[data-pr="${i.id}"]`); if (!o.value || o.dataset.auto) { o.value = inp.value; o.dataset.auto = '1'; } });
+        at();
+      });
+      at();
+    },
+    botoes: [{ texto: 'Cancelar' }, { texto: 'Salvar preços e imprimir romaneio', classe: 'pri', acao: async (m) => {
+      const lista = itens.map(i => ({ item_id: i.id, preco: +m.querySelector(`[data-pr="${i.id}"]`).value || 0 }));
+      if (lista.some(x => !(x.preco > 0)) && !await confirmar('Itens sem preço', 'Há itens com preço zero. Imprimir assim mesmo?', 'Imprimir')) return false;
+      if (await chamar(db, 'definir_precos_saida', { p_saida_id: id, p_itens: lista }) === null) return false;
+      toast('Preços salvos.', 'ok'); folha(id, true); depois();
+    } }],
+  });
 }
 
 async function novoPedido(depois) {
@@ -80,11 +115,11 @@ async function abrirPedido(id, depois, { pode, sup }) {
       </div>
       <div class="tabela-wrap" style="margin-top:10px"><table><thead><tr><th>Código</th><th>Produto</th><th>Cor</th><th>Tam.</th><th>Categoria</th><th class="n">Qtd</th><th class="n">R$ unit.</th><th class="n">Total</th>${aberto ? '<th></th>' : ''}</tr></thead>
       <tbody>${itens.map(i => `<tr><td>${h(i.codigo || '')}</td><td class="forte">${h(i.produto)}</td><td>${h(i.cor)}</td><td>${h(i.tamanho)}</td><td>${h(CAT[i.categoria] || i.categoria)}</td><td class="n">${num(i.qtd)}</td>
-        <td class="n">${aberto ? `<input class="inp num" type="number" min="0" step="0.01" data-preco="${i.id}" value="${Number(i.preco_unit).toFixed(2)}" style="width:90px">` : moeda(i.preco_unit)}</td>
-        <td class="n">${moeda(i.qtd * i.preco_unit)}</td>${aberto ? `<td><button type="button" class="btn peq perigo" data-rem="${i.id}" title="Tirar do pedido (volta para Embalados)">×</button></td>` : ''}</tr>`).join('')
+        <td class="n">${s.precos_em ? moeda(i.preco_unit) : '—'}</td>
+        <td class="n">${s.precos_em ? moeda(i.qtd * i.preco_unit) : '—'}</td>${aberto ? `<td><button type="button" class="btn peq perigo" data-rem="${i.id}" title="Tirar do pedido (volta para Embalados)">×</button></td>` : ''}</tr>`).join('')
         || '<tr><td colspan="9" class="vazio">Pedido vazio. Inclua peças pela tela de Embalagem (aba Embalados).</td></tr>'}</tbody>
-      <tfoot><tr><td colspan="5" class="forte">Total</td><td class="n forte">${num(itens.reduce((a, i) => a + i.qtd, 0))}</td><td></td><td class="n forte">${moeda(total)}</td>${aberto ? '<td></td>' : ''}</tr></tfoot></table></div>
-      ${s.gera_valor ? '' : '<p class="muted peq">Tipo de saída sem valor: a saída é registrada, mas não gera previsão de recebimento.</p>'}
+      <tfoot><tr><td colspan="5" class="forte">Total</td><td class="n forte">${num(itens.reduce((a, i) => a + i.qtd, 0))}</td><td></td><td class="n forte">${s.precos_em ? moeda(total) : '—'}</td>${aberto ? '<td></td>' : ''}</tr></tfoot></table></div>
+      <p class="muted peq">${s.precos_em ? `Preços definidos pelo financeiro em ${dataHora(s.precos_em)}.` : 'Os preços são colocados pelo financeiro ao imprimir o romaneio de entrega (depois de fechar o pedido).'}${s.gera_valor ? '' : ' Tipo de saída sem valor: não gera previsão de recebimento.'}</p>
       ${s.entrada_loja ? '<p class="muted peq">Marketplace (loja própria): ao fechar, as peças entram no estoque da loja aguardando a conferência do pessoal do estoque.</p>' : ''}
     </form>`,
     botoes: [
@@ -103,7 +138,7 @@ async function abrirPedido(id, depois, { pode, sup }) {
           if (!itens.length) { toast('O pedido está vazio.', 'erro'); return false; }
           if (!await salvarCab(m, id)) return false;
           const tipo = tipos.find(t => t.id === +m.querySelector('[name=tipo]').value);
-          if (!await confirmar('Fechar pedido', `Fechar o pedido #${s.numero} com ${num(itens.reduce((a, i) => a + i.qtd, 0))} peça(s)?${tipo?.gera_valor ? ` Previsão de recebimento: <b>${moeda(somaTela(m, itens))}</b>.` : ' Tipo sem valor.'} Depois de fechado não dá para mudar.`, 'Fechar pedido')) return false;
+          if (!await confirmar('Fechar pedido', `Fechar o pedido #${s.numero} (${h(tipo?.nome || '')}) com ${num(itens.reduce((a, i) => a + i.qtd, 0))} peça(s)? Sai a folha de separação; os preços o financeiro coloca no romaneio de entrega. Depois de fechado não dá para mudar os itens.`, 'Fechar pedido')) return false;
           if (!await chamar(db, 'fechar_saida', { p_saida_id: id })) return false;
           toast('Pedido fechado.', 'ok'); folha(id); depois();
         } }] : []),
@@ -116,44 +151,43 @@ async function abrirPedido(id, depois, { pode, sup }) {
   });
 }
 
-const somaTela = (m, itens) => itens.reduce((a, i) => a + i.qtd * (+(m.querySelector(`[data-preco="${i.id}"]`)?.value ?? i.preco_unit) || 0), 0);
 
 async function salvarCab(m, id) {
   const f = m.querySelector('#fp');
-  for (const inp of f.querySelectorAll('[data-preco]')) {
-    if (inp.value !== inp.defaultValue && !await chamar(db, 'preco_item_saida', { p_item_id: inp.dataset.preco, p_preco: +inp.value || 0 })) return false;
-  }
   return !!await chamar(db, 'editar_saida', { p_saida_id: id, p_tipo_saida_id: +f.tipo.value, p_cliente_id: f.cli.value ? +f.cli.value : null,
     p_destinatario: f.dest.value || null, p_obs: f.obs.value || null, p_previsao: f.prev.value || null });
 }
 
 // Folha de saída (romaneio) para imprimir
-async function folha(id) {
+async function folha(id, comPreco) {
   const [[s], itens] = await Promise.all([ler(db.from('v_saidas').select('*').eq('id', id)), ler(db.from('v_saida_itens').select('*').eq('saida_id', id).order('produto').order('cor').order('tamanho_ordem'))]);
   const pecas = itens.reduce((a, i) => a + i.qtd, 0), total = itens.reduce((a, i) => a + i.qtd * i.preco_unit, 0);
+  const pr = comPreco === true;
   imprimirHtml(`<div style="font-family:Arial,sans-serif;font-size:12px;padding:16px">
-    <h2 style="margin:0">${h(EMPRESA)} — Folha de saída nº ${s.numero}</h2>
+    <h2 style="margin:0">${h(EMPRESA)} — ${pr ? 'Romaneio de entrega' : 'Folha de separação'} nº ${s.numero}</h2>
     <p style="margin:4px 0">Tipo de saída: <b>${h(s.tipo_saida)}</b> · ${s.status === 'Fechado' ? `Fechado em ${dataHora(s.fechado_em)}` : `Situação: ${h(s.status)}`}</p>
     <p style="margin:4px 0">Cliente / destinatário: <b>${h(s.cliente || s.destinatario || '—')}</b>${s.previsao_recebimento ? ` · Previsão de recebimento: ${data(s.previsao_recebimento)}` : ''}</p>
     ${s.obs ? `<p style="margin:4px 0">Obs.: ${h(s.obs)}</p>` : ''}
     <table style="width:100%;border-collapse:collapse;margin-top:10px" border="1" cellpadding="4">
-      <thead><tr><th>Código</th><th>Produto</th><th>Cor</th><th>Tam.</th><th>Qtd</th>${s.gera_valor ? '<th>R$ unit.</th><th>Total</th>' : ''}</tr></thead>
+      <thead><tr><th>Código</th><th>Produto</th><th>Cor</th><th>Tam.</th><th>Qtd</th>${pr ? '<th>R$ unit.</th><th>Total</th>' : ''}</tr></thead>
       <tbody>${itens.map(i => `<tr><td>${h(i.codigo || '')}</td><td>${h(i.produto)}</td><td>${h(i.cor)}</td><td>${h(i.tamanho)}</td><td style="text-align:right">${num(i.qtd)}</td>
-        ${s.gera_valor ? `<td style="text-align:right">${moeda(i.preco_unit)}</td><td style="text-align:right">${moeda(i.qtd * i.preco_unit)}</td>` : ''}</tr>`).join('')}</tbody>
-      <tfoot><tr><th colspan="4" style="text-align:left">Total</th><th style="text-align:right">${num(pecas)}</th>${s.gera_valor ? `<th></th><th style="text-align:right">${moeda(total)}</th>` : ''}</tr></tfoot>
+        ${pr ? `<td style="text-align:right">${moeda(i.preco_unit)}</td><td style="text-align:right">${moeda(i.qtd * i.preco_unit)}</td>` : ''}</tr>`).join('')}</tbody>
+      <tfoot><tr><th colspan="4" style="text-align:left">Total</th><th style="text-align:right">${num(pecas)}</th>${pr ? `<th></th><th style="text-align:right">${moeda(total)}</th>` : ''}</tr></tfoot>
     </table>
     <p style="margin-top:40px">Conferido por: ______________________________ &nbsp;&nbsp; Data: ____/____/______</p></div>`);
 }
 
 async function renderPrevisao(alvo) {
-  const lista = (await ler(db.from('v_saidas').select('*').eq('status', 'Fechado').eq('gera_valor', true).order('fechado_em', { ascending: false }).limit(1000)))
+  const todos = (await ler(db.from('v_saidas').select('*').eq('status', 'Fechado').eq('gera_valor', true).order('fechado_em', { ascending: false }).limit(1000)))
     .filter(s => contem(s, ['numero', 'cliente', 'destinatario', 'tipo_saida'], busca));
+  const lista = todos.filter(s => s.precos_em), semPreco = todos.filter(s => !s.precos_em);
   const porMes = new Map();
   lista.forEach(s => { const d = s.previsao_recebimento || (s.fechado_em || '').slice(0, 10); const k = d.slice(0, 7); porMes.set(k, (porMes.get(k) || 0) + Number(s.valor_previsto)); });
   const porTipo = new Map();
   lista.forEach(s => porTipo.set(s.tipo_saida, (porTipo.get(s.tipo_saida) || 0) + Number(s.valor_previsto)));
   alvo.innerHTML = `
     <div class="lista-cards" style="margin-bottom:12px">${[...porTipo.entries()].map(([t, v]) => `<div class="item"><div class="tit">${h(t)}</div><div class="det forte">${moeda(v)}</div></div>`).join('') || ''}</div>
+    ${semPreco.length ? `<div class="aviso-box">${semPreco.length} pedido(s) fechado(s) ainda sem preço (${semPreco.map(s => '#' + s.numero).join(', ')}): entram aqui quando o financeiro imprimir o romaneio.</div>` : ''}
     <p class="muted peq">Mês = previsão de recebimento informada no pedido (ou o mês em que foi fechado).</p>
     <div class="tabela-wrap"><table><thead><tr><th>Mês</th><th class="n">Previsto</th></tr></thead><tbody>${[...porMes.entries()].sort().reverse().map(([k, v]) => `<tr><td>${k.split('-').reverse().join('/')}</td><td class="n forte">${moeda(v)}</td></tr>`).join('') || '<tr><td colspan="2" class="vazio">Nenhum pedido com valor fechado.</td></tr>'}</tbody></table></div>
     <h3 style="margin-top:14px">Pedidos</h3>
