@@ -5,7 +5,7 @@ const PERFIS = [
   ['admin', 'Administrador (tudo)'], ['supervisor', 'Supervisor (estornar e excluir lançamentos)'], ['cadastros', 'Cadastros e ficha técnica'],
   ['comercial', 'Comercial (pedidos e clientes)'], ['corte', 'Corte'], ['faccao', 'Facção / envios / retornos / consertos'],
   ['producao', 'Produção interna (apontamentos)'], ['estamparia', 'Estamparia'], ['qualidade', 'Finalização e inspeção'],
-  ['estoque', 'Estoque e expedição'], ['financeiro', 'Financeiro (fechamento)'],
+  ['estoque', 'Estoque e expedição'], ['loja', 'Estoque da loja (bipe, inventário, entradas)'], ['financeiro', 'Financeiro (fechamento)'],
 ];
 
 export async function render(el) {
