@@ -495,3 +495,11 @@ tr.prev-sel td{background:#fdf2f8!important}
 .fc-estrelas button.on{color:#f59e0b}
 .fc-estrelas [data-rot]{margin-left:8px}
 .fc-h3{font-size:.95rem;margin:16px 0 8px}
+/* Etiqueta QR das caixas da produção interna (A4, 2 colunas × 10 linhas, igual ao script antigo) */
+@page caixa{size:A4 portrait;margin:5mm}
+.modo-caixa .cx-folha{page:caixa}
+.cx-folha{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:27.8mm;column-gap:3mm;font-family:Arial,sans-serif;color:#000;width:200mm}
+.cx{display:flex;align-items:center;gap:2mm;border:.25mm dashed #999;padding:1.4mm;overflow:hidden;break-inside:avoid;page-break-inside:avoid;box-sizing:border-box}
+.cx-qr{flex:0 0 23mm}.cx-qr svg{width:23mm;height:23mm;display:block}
+.cx-d{min-width:0;line-height:1.15}.cx-d b{display:block;font-size:11pt}.cx-d span{display:block;font-size:9pt;font-weight:700;margin-top:.6mm;overflow-wrap:anywhere}
+.cx-folha .cx:nth-child(20n){break-after:page;page-break-after:always}

@@ -1,5 +1,9 @@
 import { db, tem } from '../app.js';
-import { h, num, data, dataHora, chip, chamar, ler, cadastros, toast, minutos, formModal, hojeISO, confirmar } from '../util.js';
+import { h, num, data, dataHora, chip, chamar, ler, cadastros, toast, minutos, formModal, hojeISO, confirmar, imprimirEtiquetasCaixa } from '../util.js';
+
+const codigoQr = (v) => String(v || '').trim().replace(/^PI\|/i, '');
+const loteBase = (l) => String(l || '').replace(/\.\d+$/, '');
+const subN = (l) => +(String(l || '').match(/\.(\d+)$/)?.[1] || 0);
 
 let aba = 'apontar';
 let dia = '';
@@ -11,11 +15,13 @@ export async function render(el) {
     <div class="abas">
       <button data-a="apontar" class="${aba === 'apontar' ? 'ativo' : ''}">Operadores</button>
       <button data-a="lotes" class="${aba === 'lotes' ? 'ativo' : ''}">Lotes em produção</button>
+      <button data-a="etiquetas" class="${aba === 'etiquetas' ? 'ativo' : ''}">Etiquetas QR das caixas</button>
       <button data-a="eficiencia" class="${aba === 'eficiencia' ? 'ativo' : ''}">Eficiência</button>
     </div><div id="alvo"></div>`;
   el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { aba = b.dataset.a; render(el); });
   const alvo = el.querySelector('#alvo');
   if (aba === 'lotes') return renderLotes(alvo);
+  if (aba === 'etiquetas') return renderEtiquetas(alvo);
   if (aba === 'eficiencia') return renderEficiencia(alvo, el);
 
   const cad = await cadastros(db, true);
@@ -65,6 +71,7 @@ export async function render(el) {
 
 async function iniciar(operadorId, lotes, depois) {
   const v = await formModal({ titulo: 'Iniciar operação', botao: 'Iniciar', campos: [
+    { k: 'bipe', r: 'Bipe o QR da caixa (ou escolha o lote abaixo)' },
     { k: 'lote', r: 'Lote', tipo: 'select', req: true, opcoes: lotes.map(l => [l.envio_id, `${l.lote} · ${l.produto} ${l.cor} ${l.tamanho} (${l.qtd} pç)`]) },
     { k: 'proc', r: 'Operação', tipo: 'select', req: true, opcoes: [] }],
     aoAbrir: (m) => {
@@ -75,6 +82,16 @@ async function iniciar(operadorId, lotes, depois) {
         if (l && !l.roteiro.length) sp.innerHTML = '<option value="">Produto sem roteiro — cadastre em Ficha Técnica</option>';
       };
       sl.onchange = enche; enche();
+      const bp = m.querySelector('[name=bipe]');
+      const achar = () => {
+        const cod = codigoQr(bp.value); if (!cod) return;
+        const l = lotes.find(x => x.lote === cod);
+        if (!l) { toast(`Caixa ${cod} não está na produção interna.`, 'erro'); bp.select(); return; }
+        sl.value = l.envio_id; enche(); toast(`${l.lote} · ${l.produto} ${l.cor} ${l.tamanho}`, 'ok'); sp.focus();
+      };
+      bp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); achar(); } });
+      bp.addEventListener('change', achar);
+      setTimeout(() => bp.focus(), 50);
     } });
   if (v && await chamar(db, 'iniciar_apontamento', { p_operador_id: operadorId, p_envio_id: v.lote, p_processo_id: +v.proc })) { toast('Operação iniciada.', 'ok'); depois(); }
 }
@@ -106,4 +123,46 @@ async function renderEficiencia(alvo, el) {
       <tbody>${aps.map(a => `<tr><td>${h(a.operador)}</td><td>${h(a.processo)}</td><td>${h(a.lote)}</td><td>${dataHora(a.inicio)}</td><td>${dataHora(a.fim)}</td>
         <td class="n">${num(a.qtd)}</td><td class="n">${num(a.minutos_padrao, 1)}</td><td class="n">${num(a.minutos, 1)}</td></tr>`).join('') || '<tr><td colspan="8" class="vazio">Nenhum apontamento neste dia.</td></tr>'}</tbody></table></div></div>`;
   alvo.querySelector('#dia').onchange = (e) => { dia = e.target.value; render(el); };
+}
+
+// Etiquetas QR das caixas: uma por sublote (cor × tamanho), agrupadas por lote — igual ao script "PRODUÇÃO INTERNA MALI".
+const selEtq = new Set();
+let buscaEtq = '';
+async function renderEtiquetas(alvo) {
+  const lotes = await ler(db.from('v_lotes_internos').select('*').order('criado_em'));
+  const grupos = new Map();
+  lotes.forEach(l => {
+    const k = loteBase(l.lote) + '|' + l.produto;
+    if (!grupos.has(k)) grupos.set(k, { k, lote: loteBase(l.lote), produto: l.produto, subs: [], qtd: 0, iniciado: false });
+    const g = grupos.get(k); g.subs.push(l); g.qtd += l.qtd; if (Number(l.seg_produzidos) > 0) g.iniciado = true;
+  });
+  const lista = [...grupos.values()].sort((a, b) => a.lote.localeCompare(b.lote, 'pt-BR', { numeric: true }));
+  lista.forEach(g => g.subs.sort((a, b) => subN(a.lote) - subN(b.lote)));
+  alvo.innerHTML = `<div class="card">
+    <p class="muted peq">Uma etiqueta por sublote (cor × tamanho) para colar na caixa. O QR leva o código do sublote: na hora de <b>Iniciar operação</b>, é só bipar a caixa que o lote já vem escolhido. Folha A4 com 20 etiquetas (2 × 10).</p>
+    <div class="acoes"><label class="campo" style="flex:1;min-width:220px">Buscar lote, produto, cor ou tamanho<input id="be" value="${h(buscaEtq)}"></label>
+      <button class="btn" id="limpar">Limpar seleção</button><button class="btn pri" id="gerar">🖨 Gerar etiquetas dos selecionados</button></div>
+    <div class="tabela-wrap" style="margin-top:8px"><table><thead><tr><th><input type="checkbox" id="todos" style="width:auto;min-height:0"></th><th>Lote</th><th>Produto</th><th>Cores</th><th>Tamanhos</th><th class="n">Peças</th><th class="n">Sublotes</th><th></th></tr></thead><tbody id="ge"></tbody></table></div></div>`;
+  const corpo = alvo.querySelector('#ge');
+  const visiveis = () => { const b = buscaEtq.trim().toLowerCase();
+    return lista.filter(g => !b || [g.lote, g.produto, ...g.subs.flatMap(x => [x.lote, x.cor, x.tamanho])].join(' ').toLowerCase().includes(b)); };
+  const desenhar = () => {
+    const v = visiveis();
+    corpo.innerHTML = v.map(g => `<tr><td><input type="checkbox" data-g="${h(g.k)}" ${selEtq.has(g.k) ? 'checked' : ''} style="width:auto;min-height:0"></td>
+      <td class="forte">${h(g.lote)}</td><td>${h(g.produto)}</td><td>${h([...new Set(g.subs.map(x => x.cor))].join(', '))}</td><td>${h([...new Set(g.subs.map(x => x.tamanho))].join(', '))}</td>
+      <td class="n">${num(g.qtd)}</td><td class="n">${g.subs.length}</td><td>${g.iniciado ? chip('em produção', 'info') : chip('aguardando início')}</td></tr>`).join('')
+      || '<tr><td colspan="8" class="vazio">Nenhum lote na produção interna.</td></tr>';
+    corpo.querySelectorAll('[data-g]').forEach(c => c.onchange = () => { c.checked ? selEtq.add(c.dataset.g) : selEtq.delete(c.dataset.g); });
+    alvo.querySelector('#todos').checked = v.length > 0 && v.every(g => selEtq.has(g.k));
+  };
+  alvo.querySelector('#be').oninput = (e) => { buscaEtq = e.target.value; desenhar(); };
+  alvo.querySelector('#todos').onchange = (e) => { visiveis().forEach(g => e.target.checked ? selEtq.add(g.k) : selEtq.delete(g.k)); desenhar(); };
+  alvo.querySelector('#limpar').onclick = () => { selEtq.clear(); desenhar(); };
+  alvo.querySelector('#gerar').onclick = () => {
+    const sel = lista.filter(g => selEtq.has(g.k));
+    if (!sel.length) return toast('Selecione pelo menos um lote.', 'erro');
+    if (!window.qrcode) return toast('O gerador de QR não carregou. Atualize a página.', 'erro');
+    imprimirEtiquetasCaixa(sel.flatMap(g => g.subs.map(x => ({ sublote: x.lote, lote: g.lote, produto: x.produto, cor: x.cor, tamanho: x.tamanho, qtd: x.qtd }))));
+  };
+  desenhar();
 }
