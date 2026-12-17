@@ -71,6 +71,9 @@ function situacao(x) {
 
 function ocupacao(lista) {
   if (!lista.length) return '<div class="card vazio">Nenhuma facção aqui.</div>';
+  // Com peças primeiro; sem capacidade cadastrada conta como 100% para não sumir no fim da lista
+  const peso = (x) => x.capacidade > 0 ? x.ocupacao_pct : 100;
+  lista = [...lista].sort((a, b) => (b.em_aberto > 0) - (a.em_aberto > 0) || peso(b) - peso(a) || b.em_aberto - a.em_aberto || String(b.ultimo_envio || '').localeCompare(String(a.ultimo_envio || '')));
   return `<div class="fc-cards">${lista.map(x => {
     const [sit, cls] = situacao(x);
     const p = x.capacidade > 0 ? x.ocupacao_pct : null;
