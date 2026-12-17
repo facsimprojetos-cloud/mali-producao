@@ -1,4 +1,4 @@
-import { db, tem } from '../app.js';
+import { db, tem, ctx } from '../app.js';
 import { h, num, dataHora, chip, ler, toast, chamar, confirmar, pedirTexto, modal, imprimirHtml } from '../util.js';
 
 // Estoque da loja (marketplace / produto acabado). Substitui a planilha ESTOQUE MALI e o web app de bipe.
@@ -7,7 +7,6 @@ let aba = 'saldo';
 let modo = 'ver';            // ver | ajuste | inventario | minimos
 const f = { produto: '', cor: '', tam: '', sit: '', busca: '' };
 let movBipe = 'SAIDA';
-const bipes = new Map();     // sku -> { sku, item, qtd }
 let fMov = { tipo: '', busca: '' };
 
 const TIPOS = { CARGA: 'Carga inicial', ENTRADA: 'Entrada (bipe)', SAIDA: 'Saída (bipe)', AJUSTE: 'Ajuste (antigo)', INVENTARIO: 'Inventário', PRODUCAO: 'Entrada da produção' };
@@ -224,11 +223,45 @@ async function saldo(c, el, pode) {
   });
 }
 
-// ---------------- Bipar ----------------
+// ---------------- Bipar (bipe rápido) ----------------
+// Cada bipe é guardado no aparelho na hora (funciona sem internet) e enviado em segundo plano como PENDENTE.
+// Só entra no saldo quando alguém confirma — de qualquer aparelho (ex.: no computador).
+const CH_FILA = 'mali_loja_fila', CH_SKUS = 'mali_loja_skus';
+const lerLS = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (_) { return d; } };
+const gravarLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* sem armazenamento */ } };
+const novoId = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => { const r = Math.random() * 16 | 0; return (ch === 'x' ? r : (r & 3 | 8)).toString(16); }));
+let enviando = false, aoSincronizar = null;
+async function enviarFila() {
+  const fila = lerLS(CH_FILA, []);
+  if (enviando || !fila.length || !navigator.onLine) { aoSincronizar && aoSincronizar(); return; }
+  enviando = true;
+  try {
+    const lote = fila.slice(0, 300);
+    const { error } = await db.rpc('loja_bipes_registrar', { p_bipes: lote });
+    if (!error) {
+      const ids = new Set(lote.map(x => x.id));
+      gravarLS(CH_FILA, lerLS(CH_FILA, []).filter(x => !ids.has(x.id)));
+    }
+  } finally { enviando = false; aoSincronizar && aoSincronizar(); }
+}
+setInterval(enviarFila, 4000);
+window.addEventListener('online', enviarFila);
+
 async function bipar(c, el, pode) {
   if (!pode) { c.innerHTML = '<div class="vazio">Somente o perfil loja ou estoque bipa.</div>'; return; }
-  const itens = await lerTudo(() => db.from('v_loja_estoque').select('sku, produto, cor, tamanho, saldo'));
-  const porSku = new Map(itens.map(x => [x.sku, x]));
+  // catálogo de códigos guardado no aparelho para conferir o bipe mesmo sem internet
+  let porSku = new Map(Object.entries(lerLS(CH_SKUS, {})));
+  let pend = [];
+  const carregar = async () => {
+    try {
+      const itens = await lerTudo(() => db.from('v_loja_estoque').select('sku, produto, cor, tamanho'));
+      const o = {}; itens.forEach(x => { if (x.sku) o[x.sku] = { produto: x.produto, cor: x.cor, tamanho: x.tamanho }; });
+      gravarLS(CH_SKUS, o); porSku = new Map(Object.entries(o));
+      pend = await lerTudo(() => db.from('v_loja_bipes').select('id, sku, movimento, em, usuario, produto, cor, tamanho').eq('status', 'PENDENTE').order('em'));
+    } catch (_) { /* sem internet: segue com o que tem no aparelho */ }
+  };
+  await carregar();
+
   c.innerHTML = `
     <div class="card">
       <div class="grade g3">
@@ -238,22 +271,53 @@ async function bipar(c, el, pode) {
         <label class="campo" style="grid-column:span 2">Código de barras (bipe ou digite e Enter)<input id="cod" inputmode="numeric" autocomplete="off" style="font-size:1.3em"></label>
       </div>
       <div id="ultimo" style="min-height:28px;margin:6px 0"></div>
-      <p class="muted peq">Entrada vinda da produção não se bipa aqui: confira na aba "Entradas da produção".</p>
-      <div class="tabela-wrap"><table><thead><tr><th>Código</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Saldo atual</th><th class="n">Qtd</th><th></th></tr></thead><tbody id="lista"></tbody></table></div>
-      <div class="acoes" style="margin-top:10px"><span id="tot" class="forte"></span>
-        <button class="btn" id="limpar">Limpar</button><button class="btn pri" id="enviar">Enviar</button></div>
+      <div id="sinc" class="peq"></div>
+      <p class="muted peq">Pode deixar esta tela aberta e ir bipando: cada bipe fica guardado (mesmo sem internet) e aparece como <b>pendente</b>.
+        O saldo só muda quando alguém clicar em <b>Confirmar</b> — pode ser depois, no computador. Entrada vinda da produção não se bipa aqui: use a aba "Entradas da produção".</p>
+    </div>
+    <div class="card">
+      <div class="acoes"><h3 style="margin:0">Bipes pendentes de confirmação</h3><span id="tot" class="forte"></span>
+        <label class="peq"><input type="checkbox" id="meus" style="width:auto;min-height:0"> só os meus</label>
+        <button class="btn" id="atualizar">↻ Atualizar</button><button class="btn pri" id="confirmar">✔ Confirmar</button></div>
+      <div class="tabela-wrap" style="margin-top:8px"><table><thead><tr><th>Mov.</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Qtd</th><th>Bipado por</th><th>Quando</th><th></th></tr></thead><tbody id="lista"></tbody></table></div>
     </div>`;
   const inp = c.querySelector('#cod');
-  const desenhar = () => {
-    const l = [...bipes.values()];
-    c.querySelector('#lista').innerHTML = l.map(b => `<tr><td class="peq">${h(b.sku)}</td><td>${h(b.item.produto)}</td><td>${h(b.item.cor)}</td><td>${h(b.item.tamanho)}</td>
-      <td class="n muted">${num(b.item.saldo)}</td><td class="n"><input class="inp num" type="number" min="1" step="1" data-s="${b.sku}" value="${b.qtd}" style="width:80px"></td>
-      <td><button class="btn peq" data-x="${b.sku}">✕</button></td></tr>`).join('') || '<tr><td colspan="7" class="vazio">Nenhum código bipado.</td></tr>';
-    c.querySelector('#tot').textContent = l.length ? `${num(l.reduce((s, b) => s + b.qtd, 0))} peça(s) em ${num(l.length)} código(s)` : '';
-    c.querySelectorAll('[data-s]').forEach(i => i.onchange = () => { const b = bipes.get(i.dataset.s); b.qtd = Math.max(1, Math.trunc(+i.value || 1)); desenhar(); });
-    c.querySelectorAll('[data-x]').forEach(x => x.onclick = () => { bipes.delete(x.dataset.x); desenhar(); inp.focus(); });
+  const eu = ctx.nome || ctx.email || 'eu';
+  const todos = () => {
+    const fila = lerLS(CH_FILA, []).map(x => ({ ...x, usuario: eu, local: true, ...(porSku.get(x.sku) || {}) }));
+    const ids = new Set(pend.map(x => x.id));
+    return [...pend, ...fila.filter(x => !ids.has(x.id))];
   };
-  const aviso = (txt, ok) => { c.querySelector('#ultimo').innerHTML = ok ? chip(txt, 'ok') : chip(txt, 'perigo'); bip(ok); };
+  const desenhar = () => {
+    const so = c.querySelector('#meus').checked;
+    const l = todos().filter(x => !so || x.usuario === eu);
+    const g = new Map();
+    l.forEach(x => { const k = x.movimento + '|' + x.sku; if (!g.has(k)) g.set(k, { ...x, ids: [], locais: 0, quem: new Set(), de: x.em, ate: x.em }); const y = g.get(k);
+      y.ids.push(x.id); if (x.local) y.locais++; y.quem.add(x.usuario || '?'); if (x.em < y.de) y.de = x.em; if (x.em > y.ate) y.ate = x.em; });
+    const grupos = [...g.values()].sort((a, b) => b.ate.localeCompare(a.ate));
+    c.querySelector('#lista').innerHTML = grupos.map(x => `<tr>
+      <td>${x.movimento === 'SAIDA' ? chip('Saída', 'erro') : chip('Entrada', 'ok')}</td><td>${h(x.produto || x.sku)}</td><td>${h(x.cor || '')}</td><td>${h(x.tamanho || '')}</td>
+      <td class="n forte">${num(x.ids.length)}${x.locais ? ` <span class="peq muted" title="ainda no aparelho, enviando">☁${x.locais}</span>` : ''}</td>
+      <td class="peq">${h([...x.quem].join(', '))}</td><td class="peq muted">${dataHora(x.de)}${x.ate !== x.de ? ' – ' + new Date(x.ate).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</td>
+      <td style="white-space:nowrap"><button class="btn peq" data-menos="${x.ids[x.ids.length - 1]}" title="Tirar 1">−1</button> <button class="btn peq" data-x="${x.ids.join(',')}" title="Descartar todos deste item">✕</button></td></tr>`).join('')
+      || '<tr><td colspan="8" class="vazio">Nenhum bipe pendente.</td></tr>';
+    const n = l.length;
+    c.querySelector('#tot').textContent = n ? `${num(n)} bipe(s)` : '';
+    const nf = lerLS(CH_FILA, []).length;
+    c.querySelector('#sinc').innerHTML = nf ? chip(`☁ ${nf} bipe(s) guardado(s) no aparelho, enviando${navigator.onLine ? '…' : ' quando a internet voltar'}`, 'alerta') : chip('✓ todos os bipes já estão no sistema', 'ok');
+    c.querySelectorAll('[data-menos]').forEach(b => b.onclick = () => descartar([b.dataset.menos], false));
+    c.querySelectorAll('[data-x]').forEach(b => b.onclick = () => descartar(b.dataset.x.split(','), true));
+  };
+  const descartar = async (ids, perguntar) => {
+    if (perguntar && !await confirmar('Descartar bipes', `Descartar ${ids.length} bipe(s) deste item? Eles não vão entrar no saldo.`, 'Descartar', 'perigo')) return inp.focus();
+    const fila = lerLS(CH_FILA, []); const set = new Set(ids);
+    gravarLS(CH_FILA, fila.filter(x => !set.has(x.id)));
+    const noServidor = ids.filter(id => pend.some(p => p.id === id));
+    if (noServidor.length && await chamar(db, 'loja_bipes_descartar', { p_ids: noServidor }) === null) return;
+    pend = pend.filter(p => !set.has(p.id));
+    desenhar(); inp.focus();
+  };
+  const aviso = (txt, ok) => { c.querySelector('#ultimo').innerHTML = ok ? chip(txt, 'ok') : chip(txt, 'erro'); bip(ok); };
   inp.onkeydown = (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
@@ -262,23 +326,41 @@ async function bipar(c, el, pode) {
     if (s.length !== 12) return aviso(`${s}: o código tem ${s.length} dígitos (precisa de 12)`, false);
     if (!skuValido(s)) return aviso(`${s}: dígito verificador não confere — bipe de novo`, false);
     const item = porSku.get(s);
-    if (!item) return aviso(`${s}: código não cadastrado (produto, cor ou tamanho sem código)`, false);
-    const b = bipes.get(s) || { sku: s, item, qtd: 0 };
-    b.qtd++; bipes.delete(s); bipes.set(s, b);
-    aviso(`${item.produto} · ${item.cor} · ${item.tamanho} (${b.qtd})`, true);
+    if (!item) return aviso(`${s}: código não cadastrado`, false);
+    const fila = lerLS(CH_FILA, []);
+    fila.push({ id: novoId(), sku: s, movimento: movBipe, em: new Date().toISOString() });
+    gravarLS(CH_FILA, fila);
+    const n = todos().filter(x => x.sku === s && x.movimento === movBipe).length;
+    aviso(`${movBipe === 'SAIDA' ? 'Saída' : 'Entrada'}: ${item.produto} · ${item.cor} · ${item.tamanho} (${n})`, true);
+    desenhar();
+    clearTimeout(bipar.t); bipar.t = setTimeout(enviarFila, 800);
+  };
+  aoSincronizar = async () => {
+    if (!document.body.contains(inp)) { aoSincronizar = null; return; }
+    // o que acabou de subir passa a contar como pendente no servidor
+    const ids = new Set(pend.map(x => x.id)); const naFila = new Set(lerLS(CH_FILA, []).map(x => x.id));
+    todos().forEach(x => { if (x.local && !naFila.has(x.id) && !ids.has(x.id)) pend.push({ ...x, local: false }); });
     desenhar();
   };
   c.querySelector('#mov').onchange = (e) => { movBipe = e.target.value; inp.focus(); };
-  c.querySelector('#limpar').onclick = async () => { if (bipes.size && !await confirmar('Limpar', 'Descartar os códigos bipados?', 'Limpar', 'perigo')) return; bipes.clear(); desenhar(); inp.focus(); };
-  c.querySelector('#enviar').onclick = async () => {
-    if (!bipes.size) return toast('Nenhum código bipado.', 'erro');
-    const l = [...bipes.values()];
-    const r = await chamar(db, 'loja_bipar', { p_itens: l.map(b => ({ sku: b.sku, qtd: b.qtd })), p_movimento: movBipe, p_obs: null });
+  c.querySelector('#meus').onchange = () => { desenhar(); inp.focus(); };
+  c.querySelector('#atualizar').onclick = async () => { await enviarFila(); await carregar(); desenhar(); inp.focus(); };
+  c.querySelector('#confirmar').onclick = async () => {
+    await enviarFila();
+    if (lerLS(CH_FILA, []).length) return toast('Ainda há bipes no aparelho sem enviar (sem internet?). Tente de novo em instantes.', 'erro');
+    await carregar();
+    const so = c.querySelector('#meus').checked;
+    const l = pend.filter(x => !so || x.usuario === eu);
+    if (!l.length) { desenhar(); return toast('Nenhum bipe pendente.', 'erro'); }
+    const sai = l.filter(x => x.movimento === 'SAIDA').length, ent = l.length - sai;
+    if (!await confirmar('Confirmar bipes', `Lançar no saldo ${sai ? `${num(sai)} saída(s)` : ''}${sai && ent ? ' e ' : ''}${ent ? `${num(ent)} entrada(s)` : ''}?`, 'Confirmar')) return;
+    const r = await chamar(db, 'loja_bipes_confirmar', { p_ids: l.map(x => x.id) });
     if (r === null) return;
-    toast(`${num(r)} peça(s) lançada(s) como ${movBipe === 'SAIDA' ? 'saída' : 'entrada'}.`, 'ok');
-    bipes.clear(); bipar(c, el, pode);
+    toast(`${num(r)} peça(s) lançada(s) no saldo.`, 'ok');
+    await carregar(); desenhar(); inp.focus();
   };
   desenhar(); inp.focus();
+  enviarFila();
 }
 
 // ---------------- Entradas da produção ----------------
