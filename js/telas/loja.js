@@ -112,13 +112,20 @@ async function saldo(c, el, pode) {
         <label class="campo">Buscar (produto, cor ou código de barras)<input id="fb" value="${h(f.busca)}"></label>
         ${visao === 'tabela' ? sel('fp', 'Produto', uniq('produto'), f.produto) + sel('fc', 'Cor', uniq('cor'), f.cor) + sel('ft', 'Tamanho', tams, f.tam) : ''}
       </div>
-      ${pode ? `<div class="acoes" style="margin-top:8px">
-        ${editando ? `<span class="forte">Modo: ${colEd}</span><span id="mud" class="muted"></span>
-          <button class="btn" id="cancelar">Cancelar</button><button class="btn pri" id="gravar">Gravar</button>`
-        : `<button class="btn" data-m="ajuste">± Ajuste em massa</button><button class="btn" data-m="inventario">📋 Inventário</button><button class="btn" data-m="minimos">Estoque mínimo</button>`}
-      </div>` : ''}
-      ${modo === 'inventario' ? '<p class="muted peq">Digite só o que foi contado. Campos em branco ficam como estão; o sistema lança a diferença.</p>' : ''}
-      ${modo === 'ajuste' ? '<p class="muted peq">Digite a quantidade a somar (positivo) ou tirar (negativo). Vai pedir o motivo ao gravar.</p>' : ''}
+      ${pode && !editando ? `<div class="acoes" style="margin-top:8px">
+        <button class="btn" data-m="ajuste" title="Somar ou tirar peças de vários itens de uma vez, com motivo">± Ajuste em massa</button>
+        <button class="btn" data-m="inventario" title="Digitar o que foi contado na prateleira; o sistema corrige o saldo">📋 Inventário</button>
+        <button class="btn" data-m="minimos" title="Definir o estoque mínimo de cada cor e tamanho">Estoque mínimo</button>
+      </div>
+      <p class="muted peq" style="margin-top:4px"><b>Ajuste em massa</b>: soma ou tira peças (ex.: +5, −2) com um motivo. <b>Inventário</b>: digita o que foi contado e o sistema lança a diferença. <b>Estoque mínimo</b>: define o mínimo de cada tamanho (fica amarelo quando o saldo está abaixo).</p>` : ''}
+      ${pode && editando ? `<div class="aviso-box" style="position:sticky;top:0;z-index:5;margin-top:10px">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+          <div><b style="font-size:1.05em">${{ ajuste: '± Ajuste em massa', inventario: '📋 Inventário', minimos: 'Estoque mínimo' }[modo]}</b> <span id="mud" class="forte"></span><br>
+          ${{ ajuste: 'Abra um produto e digite em cada tamanho quanto somar (ex.: 5) ou tirar (ex.: -2). Pode passar por vários produtos antes de gravar; ao gravar pede o motivo.',
+              inventario: 'Abra um produto e digite em cada tamanho a quantidade contada. Tamanho em branco não muda. Pode passar por vários produtos antes de gravar; o sistema lança a diferença.',
+              minimos: 'Abra um produto e digite o estoque mínimo de cada tamanho. Pode passar por vários produtos antes de gravar.' }[modo]}</div>
+          <div class="acoes"><button class="btn" id="cancelar">Cancelar</button><button class="btn pri" id="gravar">Gravar</button></div>
+        </div></div>` : ''}
       <div id="area" style="margin-top:10px"></div>
     </div>`;
 
@@ -170,7 +177,7 @@ async function saldo(c, el, pode) {
       <div class="lj-prods">${lista.map(resumo).join('')}</div>
       ${p ? `<h3 style="margin-top:16px">${h(p.cod || '')} · ${h(p.nome)} <button class="btn peq" id="fechar-p">Fechar</button></h3>
         <p class="muted peq">Passe o mouse num tamanho para ver o código de barras. Verde: com saldo · amarelo: abaixo do mínimo · vermelho: negativo.</p>
-        <div class="lj-vars">${cardsVar}</div>` : '<p class="muted peq" style="margin-top:10px">Clique num produto para ver as variações (cor × tamanho).</p>'}`
+        <div class="lj-vars">${cardsVar}</div>` : `<p class="${editando ? 'forte' : 'muted peq'}" style="margin-top:10px">${editando ? '👆 Clique num produto para digitar as quantidades nos tamanhos.' : 'Clique num produto para ver as variações (cor × tamanho).'}</p>`}`
       : '<div class="vazio">Nada encontrado.</div>';
     area.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { prodSel = prodSel === +b.dataset.p ? null : +b.dataset.p; desenhar(); area.querySelector('.lj-vars')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
     area.querySelector('#fechar-p')?.addEventListener('click', () => { prodSel = null; desenhar(); });
