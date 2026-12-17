@@ -58,7 +58,33 @@ export async function render(el) {
 }
 
 // ---------------- Saldo ----------------
+let visao = 'cards';   // cards | tabela
+let prodSel = null;    // produto_id aberto nos cards
+const COR_SIT = (x) => x.saldo < 0 ? 'erro' : (x.minimo > 0 && x.saldo < x.minimo ? 'alerta' : (x.saldo > 0 ? 'ok' : ''));
+
+function estiloLoja() {
+  if (document.getElementById('estilo-loja')) return;
+  const st = document.createElement('style'); st.id = 'estilo-loja';
+  st.textContent = `
+  .lj-prods{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+  .lj-prod{background:var(--card);border:1px solid var(--linha);border-radius:var(--raio);padding:12px;cursor:pointer;text-align:left;font:inherit;color:inherit}
+  .lj-prod:hover{border-color:var(--acento)} .lj-prod.sel{outline:2px solid var(--acento);border-color:var(--acento)}
+  .lj-prod .nm{font-weight:700;line-height:1.2} .lj-prod .cd{font-size:.75rem;color:var(--sub)}
+  .lj-prod .tt{font-size:1.4rem;font-weight:800;margin:4px 0}
+  .lj-vars{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-top:10px}
+  .lj-var{border:1px solid var(--linha);border-radius:var(--raio);padding:10px;background:var(--card)}
+  .lj-var .cab-v{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px}
+  .lj-tams{display:grid;grid-template-columns:repeat(auto-fit,minmax(54px,1fr));gap:6px}
+  .lj-tam{border-radius:8px;padding:6px 4px;text-align:center;background:var(--bg);border:1px solid var(--linha)}
+  .lj-tam .t{font-size:.72rem;color:var(--sub);font-weight:700} .lj-tam .q{font-size:1.15rem;font-weight:800}
+  .lj-tam .m{font-size:.68rem;color:var(--sub)} .lj-tam input{width:100%;margin-top:4px;text-align:center}
+  .lj-tam.ok{background:var(--ok-bg)} .lj-tam.alerta{background:var(--alerta-bg)} .lj-tam.erro{background:var(--erro-bg)}
+  .lj-tam.erro .q{color:var(--erro)} .lj-tam.alerta .q{color:var(--alerta)}`;
+  document.head.appendChild(st);
+}
+
 async function saldo(c, el, pode) {
+  estiloLoja();
   const linhas = await lerTudo(() => db.from('v_loja_estoque').select('*').order('produto').order('cor').order('tamanho_ordem'));
   const uniq = (k) => [...new Set(linhas.map(x => x[k]))].sort((a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true }));
   const tams = [...new Map(linhas.map(x => [x.tamanho, x.tamanho_ordem])).entries()].sort((a, b) => a[1] - b[1]).map(x => x[0]);
@@ -68,62 +94,109 @@ async function saldo(c, el, pode) {
   const sel = (id, rot, vals, atual, vazio = 'Todos') => `<label class="campo">${rot}<select id="${id}"><option value="">${vazio}</option>${vals.map(v => `<option ${String(v) === atual ? 'selected' : ''}>${h(v)}</option>`).join('')}</select></label>`;
   const editando = modo !== 'ver';
   const colEd = { ajuste: 'Ajuste (+/−)', inventario: 'Contado', minimos: 'Novo mínimo' }[modo];
+  const kpi = (rot, val, cls = '', sub = '') => `<div class="kpi ${cls}"><div class="rot">${rot}</div><div class="val">${val}</div>${sub ? `<div class="peq muted">${sub}</div>` : ''}</div>`;
 
   c.innerHTML = `
-    <div class="kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px">
-      <div class="card"><div class="muted peq">Peças em estoque</div><div class="forte" style="font-size:1.4em">${num(tot)}</div></div>
-      <div class="card"><div class="muted peq">Combinações</div><div class="forte" style="font-size:1.4em">${num(linhas.length)}</div></div>
-      <div class="card"><div class="muted peq">Abaixo do mínimo</div><div class="forte" style="font-size:1.4em">${num(abaixo)}</div></div>
-      <div class="card"><div class="muted peq">Saldo negativo</div><div class="forte" style="font-size:1.4em">${num(neg.length)} <span class="peq muted">(${num(neg.reduce((s, x) => s + x.saldo, 0))} pç)</span></div></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:12px">
+      ${kpi('Peças em estoque', num(tot))}
+      ${kpi('Produtos / variações', `${num(new Set(linhas.map(x => x.produto_id)).size)} / ${num(new Set(linhas.map(x => x.produto_id + '|' + x.cor_id)).size)}`)}
+      ${kpi('Abaixo do mínimo', num(abaixo), abaixo ? 'alerta' : 'ok')}
+      ${kpi('Saldo negativo', num(neg.length), neg.length ? 'erro' : 'ok', `${num(neg.reduce((s, x) => s + x.saldo, 0))} peça(s)`)}
     </div>
     <div class="card">
       <div class="grade g3">
-        ${sel('fp', 'Produto', uniq('produto'), f.produto)}
-        ${sel('fc', 'Cor', uniq('cor'), f.cor)}
-        ${sel('ft', 'Tamanho', tams, f.tam)}
+        <label class="campo">Visão<select id="fv"><option value="cards" ${visao === 'cards' ? 'selected' : ''}>Produtos e variações (cards)</option><option value="tabela" ${visao === 'tabela' ? 'selected' : ''}>Tabela</option></select></label>
         <label class="campo">Situação<select id="fs">
           ${[['', 'Todos'], ['saldo', 'Com saldo'], ['abaixo', 'Abaixo do mínimo'], ['neg', 'Negativos'], ['zero', 'Zerados']].map(([v, r]) => `<option value="${v}" ${f.sit === v ? 'selected' : ''}>${r}</option>`).join('')}
         </select></label>
-        <label class="campo">Buscar (nome ou código de barras)<input id="fb" value="${h(f.busca)}"></label>
+        <label class="campo">Buscar (produto, cor ou código de barras)<input id="fb" value="${h(f.busca)}"></label>
+        ${visao === 'tabela' ? sel('fp', 'Produto', uniq('produto'), f.produto) + sel('fc', 'Cor', uniq('cor'), f.cor) + sel('ft', 'Tamanho', tams, f.tam) : ''}
       </div>
       ${pode ? `<div class="acoes" style="margin-top:8px">
         ${editando ? `<span class="forte">Modo: ${colEd}</span><span id="mud" class="muted"></span>
           <button class="btn" id="cancelar">Cancelar</button><button class="btn pri" id="gravar">Gravar</button>`
         : `<button class="btn" data-m="ajuste">± Ajuste em massa</button><button class="btn" data-m="inventario">📋 Inventário</button><button class="btn" data-m="minimos">Estoque mínimo</button>`}
       </div>` : ''}
-      ${modo === 'inventario' ? '<p class="muted peq">Digite só o que foi contado. Linhas em branco ficam como estão; o sistema lança a diferença.</p>' : ''}
+      ${modo === 'inventario' ? '<p class="muted peq">Digite só o que foi contado. Campos em branco ficam como estão; o sistema lança a diferença.</p>' : ''}
       ${modo === 'ajuste' ? '<p class="muted peq">Digite a quantidade a somar (positivo) ou tirar (negativo). Vai pedir o motivo ao gravar.</p>' : ''}
-      <div class="tabela-wrap" style="margin-top:8px"><table><thead><tr><th>Código</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Saldo</th><th class="n">Mínimo</th><th>Última mov.</th>${editando ? `<th class="n">${colEd}</th>` : ''}</tr></thead>
-      <tbody id="linhas"></tbody></table></div>
+      <div id="area" style="margin-top:10px"></div>
     </div>`;
 
-  const ed = new Map(); // chave -> valor
+  const ed = new Map();
   const chave = (x) => `${x.produto_id}|${x.cor_id}|${x.tamanho_id}`;
-  const corpo = c.querySelector('#linhas');
-  const desenhar = () => {
-    const b = f.busca.trim().toLowerCase();
-    const lista = linhas.filter(x => (!f.produto || x.produto === f.produto) && (!f.cor || x.cor === f.cor) && (!f.tam || x.tamanho === f.tam)
-      && (!b || (x.produto + ' ' + x.sku).toLowerCase().includes(b))
-      && (f.sit === '' || (f.sit === 'saldo' && x.saldo > 0) || (f.sit === 'abaixo' && x.minimo > 0 && x.saldo < x.minimo) || (f.sit === 'neg' && x.saldo < 0) || (f.sit === 'zero' && x.saldo === 0)));
-    const mostra = lista.slice(0, 1500);
-    const somaSaldo = lista.reduce((s, x) => s + x.saldo, 0);
-    corpo.innerHTML = mostra.map(x => {
-      const k = chave(x);
-      const cls = x.saldo < 0 ? 'style="color:var(--perigo,#c0392b)"' : (x.minimo > 0 && x.saldo < x.minimo ? 'style="color:var(--alerta,#d68910)"' : '');
-      const vEd = ed.has(k) ? ed.get(k) : (modo === 'minimos' ? x.minimo : '');
-      return `<tr><td class="peq">${h(x.sku)}</td><td>${h(x.produto)}</td><td>${h(x.cor)}</td><td>${h(x.tamanho)}</td>
-        <td class="n forte" ${cls}>${num(x.saldo)}</td><td class="n muted">${x.minimo ? num(x.minimo) : ''}</td><td class="peq muted">${x.ultima_mov ? dataHora(x.ultima_mov) : ''}</td>
-        ${editando ? `<td class="n"><input class="inp num" type="number" step="1" ${modo !== 'ajuste' ? 'min="0"' : ''} data-k="${k}" value="${vEd}" style="width:90px"></td>` : ''}</tr>`;
-    }).join('') + (lista.length ? `<tr><td colspan="4" class="forte">Total (${num(lista.length)} linha(s))${lista.length > mostra.length ? ` — mostrando ${num(mostra.length)}, use os filtros` : ''}</td><td class="n forte">${num(somaSaldo)}</td><td colspan="${editando ? 3 : 2}"></td></tr>` : `<tr><td colspan="8" class="vazio">Nada encontrado.</td></tr>`);
-    corpo.querySelectorAll('[data-k]').forEach(i => i.oninput = () => {
-      const x = linhas.find(l => chave(l) === i.dataset.k);
-      if (i.value === '' || (modo === 'minimos' && +i.value === x.minimo) || (modo === 'ajuste' && +i.value === 0)) ed.delete(i.dataset.k); else ed.set(i.dataset.k, i.value);
-      const m = c.querySelector('#mud'); if (m) m.textContent = ed.size ? `${num(ed.size)} linha(s) alterada(s)` : '';
+  const area = c.querySelector('#area');
+  const passaSit = (x) => f.sit === '' || (f.sit === 'saldo' && x.saldo > 0) || (f.sit === 'abaixo' && x.minimo > 0 && x.saldo < x.minimo) || (f.sit === 'neg' && x.saldo < 0) || (f.sit === 'zero' && x.saldo === 0);
+  const passaBusca = (x) => { const b = f.busca.trim().toLowerCase(); return !b || (x.produto + ' ' + x.cor + ' ' + x.sku + ' ' + (x.codigo_estoque || '')).toLowerCase().includes(b); };
+  const inpEd = (x) => { const k = chave(x); const v = ed.has(k) ? ed.get(k) : (modo === 'minimos' ? x.minimo : '');
+    return `<input class="inp num" type="number" step="1" ${modo !== 'ajuste' ? 'min="0"' : ''} data-k="${k}" value="${v}">`; };
+  const ligaInputs = () => area.querySelectorAll('[data-k]').forEach(i => i.oninput = () => {
+    const x = linhas.find(l => chave(l) === i.dataset.k);
+    if (i.value === '' || (modo === 'minimos' && +i.value === x.minimo) || (modo === 'ajuste' && +i.value === 0)) ed.delete(i.dataset.k); else ed.set(i.dataset.k, i.value);
+    const m = c.querySelector('#mud'); if (m) m.textContent = ed.size ? `${num(ed.size)} alteração(ões)` : '';
+  });
+
+  const desenharCards = () => {
+    // agrupa produto → variação (cor) → tamanhos
+    const prods = new Map();
+    linhas.forEach(x => {
+      if (!prods.has(x.produto_id)) prods.set(x.produto_id, { id: x.produto_id, nome: x.produto, cod: x.codigo_estoque, linhas: [], vars: new Map() });
+      const p = prods.get(x.produto_id); p.linhas.push(x);
+      if (!p.vars.has(x.cor_id)) p.vars.set(x.cor_id, { cor: x.cor, linhas: [] });
+      p.vars.get(x.cor_id).linhas.push(x);
     });
+    // variação aparece se algum tamanho passa no filtro de situação e na busca (busca também casa pelo nome do produto)
+    const varOk = (v) => v.linhas.some(x => passaSit(x) && passaBusca(x));
+    const lista = [...prods.values()].filter(p => [...p.vars.values()].some(varOk))
+      .sort((a, b) => String(a.cod || '').localeCompare(String(b.cod || ''), 'pt-BR', { numeric: true }));
+    if (prodSel && !lista.some(p => p.id === prodSel)) prodSel = null;
+    const resumo = (p) => {
+      const t = p.linhas.reduce((s, x) => s + x.saldo, 0);
+      const ab = p.linhas.filter(x => x.minimo > 0 && x.saldo < x.minimo).length, ng = p.linhas.filter(x => x.saldo < 0).length;
+      return `<button class="lj-prod ${p.id === prodSel ? 'sel' : ''}" data-p="${p.id}">
+        <div class="cd">${h(p.cod || '')} · ${num(p.vars.size)} variação(ões)</div><div class="nm">${h(p.nome)}</div>
+        <div class="tt">${num(t)} <span class="peq muted">pç</span></div>
+        ${ng ? chip(`${ng} negativo(s)`, 'erro') : ''} ${ab ? chip(`${ab} abaixo do mín.`, 'alerta') : ''} ${!ng && !ab ? chip('OK', 'ok') : ''}</button>`;
+    };
+    const p = lista.find(x => x.id === prodSel);
+    const cardsVar = p ? [...p.vars.values()].filter(varOk).sort((a, b) => a.cor.localeCompare(b.cor, 'pt-BR')).map(v => {
+      const t = v.linhas.reduce((s, x) => s + x.saldo, 0);
+      return `<div class="lj-var"><div class="cab-v"><b>${h(v.cor)}</b><span class="forte">${num(t)} pç</span></div>
+        <div class="lj-tams">${v.linhas.sort((a, b) => a.tamanho_ordem - b.tamanho_ordem).map(x => `
+          <div class="lj-tam ${COR_SIT(x)}" title="${h(x.sku)}${x.ultima_mov ? ' · última mov. ' + dataHora(x.ultima_mov) : ''}">
+            <div class="t">${h(x.tamanho)}</div><div class="q">${num(x.saldo)}</div><div class="m">${x.minimo ? 'mín ' + num(x.minimo) : '&nbsp;'}</div>
+            ${editando ? inpEd(x) : ''}</div>`).join('')}</div></div>`;
+    }).join('') : '';
+    area.innerHTML = lista.length ? `
+      <div class="lj-prods">${lista.map(resumo).join('')}</div>
+      ${p ? `<h3 style="margin-top:16px">${h(p.cod || '')} · ${h(p.nome)} <button class="btn peq" id="fechar-p">Fechar</button></h3>
+        <p class="muted peq">Passe o mouse num tamanho para ver o código de barras. Verde: com saldo · amarelo: abaixo do mínimo · vermelho: negativo.</p>
+        <div class="lj-vars">${cardsVar}</div>` : '<p class="muted peq" style="margin-top:10px">Clique num produto para ver as variações (cor × tamanho).</p>'}`
+      : '<div class="vazio">Nada encontrado.</div>';
+    area.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { prodSel = prodSel === +b.dataset.p ? null : +b.dataset.p; desenhar(); area.querySelector('.lj-vars')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
+    area.querySelector('#fechar-p')?.addEventListener('click', () => { prodSel = null; desenhar(); });
+    ligaInputs();
   };
-  const liga = (id, k) => c.querySelector('#' + id).onchange = c.querySelector('#' + id).oninput = (e) => { f[k] = e.target.value; desenhar(); };
-  liga('fp', 'produto'); liga('fc', 'cor'); liga('ft', 'tam'); liga('fs', 'sit'); liga('fb', 'busca');
+
+  const desenharTabela = () => {
+    const lista = linhas.filter(x => (!f.produto || x.produto === f.produto) && (!f.cor || x.cor === f.cor) && (!f.tam || x.tamanho === f.tam) && passaBusca(x) && passaSit(x));
+    const mostra = lista.slice(0, 1500);
+    area.innerHTML = `<div class="tabela-wrap"><table><thead><tr><th>Código</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Saldo</th><th class="n">Mínimo</th><th>Última mov.</th>${editando ? `<th class="n">${colEd}</th>` : ''}</tr></thead><tbody>
+      ${mostra.map(x => `<tr><td class="peq">${h(x.sku)}</td><td>${h(x.produto)}</td><td>${h(x.cor)}</td><td>${h(x.tamanho)}</td>
+        <td class="n forte" ${x.saldo < 0 ? 'style="color:var(--erro)"' : (x.minimo > 0 && x.saldo < x.minimo ? 'style="color:var(--alerta)"' : '')}>${num(x.saldo)}</td>
+        <td class="n muted">${x.minimo ? num(x.minimo) : ''}</td><td class="peq muted">${x.ultima_mov ? dataHora(x.ultima_mov) : ''}</td>
+        ${editando ? `<td class="n" style="width:100px">${inpEd(x)}</td>` : ''}</tr>`).join('')}
+      ${lista.length ? `<tr><td colspan="4" class="forte">Total (${num(lista.length)} linha(s))</td><td class="n forte">${num(lista.reduce((s, x) => s + x.saldo, 0))}</td><td colspan="${editando ? 3 : 2}"></td></tr>` : '<tr><td colspan="8" class="vazio">Nada encontrado.</td></tr>'}
+      </tbody></table></div>`;
+    ligaInputs();
+  };
+  const desenhar = () => visao === 'cards' ? desenharCards() : desenharTabela();
+
+  c.querySelector('#fv').onchange = (e) => { visao = e.target.value; saldo(c, el, pode); };
+  c.querySelector('#fs').onchange = (e) => { f.sit = e.target.value; desenhar(); };
+  c.querySelector('#fb').oninput = (e) => { f.busca = e.target.value; desenhar(); };
+  [['fp', 'produto'], ['fc', 'cor'], ['ft', 'tam']].forEach(([id, k]) => { const i = c.querySelector('#' + id); if (i) i.onchange = (e) => { f[k] = e.target.value; desenhar(); }; });
   desenhar();
+
   c.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { modo = b.dataset.m; saldo(c, el, pode); });
   c.querySelector('#cancelar')?.addEventListener('click', () => { modo = 'ver'; saldo(c, el, pode); });
   c.querySelector('#gravar')?.addEventListener('click', async () => {
