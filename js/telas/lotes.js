@@ -93,6 +93,7 @@ async function telaEnvio(itens, depois) {
       <label class="campo">Facção<select id="fac">${opcoes(cad.faccoes.filter(f => f.ativo), null)}</select></label>
       <label class="campo">Previsão de retorno<input type="date" id="prev" value="${previsao}" min="${hojeISO()}"></label>
     </div>
+    <p class="peq prev-info" id="prev-info"></p>
     <div class="tabela-wrap" style="margin-top:12px"><table>
       <thead><tr><th>Sublote</th><th>Produto</th><th>Cor/Tam</th><th class="n">Qtd</th><th class="n">R$ por peça</th><th class="n">Total</th></tr></thead>
       <tbody>${itens.map(s => `<tr data-id="${s.id}">
@@ -122,6 +123,25 @@ async function telaEnvio(itens, depois) {
         const fid = +m.querySelector('#fac').value || null;
         m.querySelectorAll('tbody tr').forEach(tr => { const it = itens.find(x => x.id === tr.dataset.id); tr.querySelector('[data-campo=v]').value = valorProd(it, fid); });
       });
+      // Previsão calculada: prazo padrão da facção, maior se com este lote ela passar da capacidade
+      let prevManual = false, tPrev = null, seqPrev = 0;
+      m.querySelector('#prev').addEventListener('input', () => { prevManual = true; m.querySelector('#prev-info').innerHTML = 'Data escolhida à mão. <a href="#" id="prev-auto">Voltar para a calculada</a>'; m.querySelector('#prev-auto').onclick = (e) => { e.preventDefault(); prevManual = false; prever(); }; });
+      const prever = async () => {
+        const fid = +m.querySelector('#fac').value, info = m.querySelector('#prev-info');
+        if (!fid) { info.textContent = ''; return; }
+        const tq = [...m.querySelectorAll('[data-campo=qtd]')].reduce((a, i) => a + (+i.value || 0), 0);
+        const meu = ++seqPrev;
+        const r = await chamar(db, 'prever_retorno', { p_faccao_id: fid, p_qtd: tq }, { silencioso: true });
+        if (!r || meu !== seqPrev || prevManual) return;
+        m.querySelector('#prev').value = r.data;
+        const base = r.prazo_padrao ? `Prazo padrão desta facção: <b>${r.prazo_padrao} dias</b>` : 'Facção sem prazo padrão cadastrado: usando <b>7 dias</b>';
+        const cap = r.capacidade ? ` · com este lote ela fica com <b>${num(r.depois)}</b> de ${num(r.capacidade)} peças (${num(r.ocupacao_depois)}%)` : ` · ela ficará com ${num(r.depois)} peças (sem capacidade cadastrada)`;
+        info.innerHTML = base + cap + (r.acima ? ` · <b class="txt-erro">acima da capacidade: previsão aumentada para ${r.dias} dias</b>` : '');
+        info.classList.toggle('alerta', !!r.acima);
+      };
+      const preverDepois = () => { clearTimeout(tPrev); tPrev = setTimeout(prever, 300); };
+      m.querySelector('#fac').addEventListener('change', preverDepois);
+      m.querySelectorAll('[data-campo=qtd]').forEach(i => i.addEventListener('input', preverDepois));
       m.addEventListener('input', atualizar); m.addEventListener('change', atualizar); atualizar();
     },
     botoes: [{ texto: 'Cancelar' }, {

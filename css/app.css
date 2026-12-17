@@ -503,3 +503,4 @@ tr.prev-sel td{background:#fdf2f8!important}
 .cx-qr{flex:0 0 23mm}.cx-qr svg{width:23mm;height:23mm;display:block}
 .cx-d{min-width:0;line-height:1.15}.cx-d b{display:block;font-size:11pt}.cx-d span{display:block;font-size:9pt;font-weight:700;margin-top:.6mm;overflow-wrap:anywhere}
 .cx-folha .cx:nth-child(20n){break-after:page;page-break-after:always}
+.prev-info{margin:6px 0 0;color:var(--sub)} .prev-info.alerta{background:var(--alerta-bg);color:var(--texto);padding:6px 10px;border-radius:8px}

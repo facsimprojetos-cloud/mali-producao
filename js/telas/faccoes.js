@@ -30,7 +30,7 @@ export async function render(el) {
   el.innerHTML = `
     <div class="cab"><div><h1>Capacidade e Qualidade das Facções</h1>
       <p>Quanto cada facção comporta, quanto já está ocupado com peças nossas e como ela vem entregando.</p></div>
-      ${pode() ? '<div class="acoes"><button class="btn" id="fc-caps">✏️ Cadastrar capacidades</button></div>' : ''}</div>
+      ${pode() ? '<div class="acoes"><button class="btn" id="fc-caps">✏️ Capacidades e prazos</button></div>' : ''}</div>
     <div class="grade g4 fc-kpis">
       <div class="kpi"><div class="rot">Peças nas facções agora</div><div class="val">${num(aberto)}</div><div class="peq muted">${cap ? `capacidade cadastrada: ${num(cap)}` : 'nenhuma capacidade cadastrada'}</div></div>
       <div class="kpi ${ocupGeral > 100 ? 'erro' : ocupGeral >= 85 ? 'alerta' : 'ok'}"><div class="rot">Ocupação geral</div><div class="val">${ocupGeral == null ? '—' : ocupGeral + '%'}</div><div class="peq muted">só das facções com capacidade</div></div>
@@ -91,8 +91,8 @@ function ocupacao(lista) {
         ${x.mais_antigo != null ? `<span>Mais antigo: ${num(x.mais_antigo)} dias</span>` : ''}
       </div>
       <div class="fc-rod">
-        <span class="peq muted">${x.nota_geral != null ? `Nota ${nota(x.nota_geral)}` : 'Sem nota ainda'}</span>
-        ${pode() ? `<span><button class="btn peq" data-cap="${x.id}">✏️ Capacidade</button> <button class="btn peq" data-aval="${x.id}">⭐ Avaliar</button></span>` : ''}
+        <span class="peq muted">${x.prazo_padrao ? `Prazo ${x.prazo_padrao} dias · ` : ''}${x.nota_geral != null ? `Nota ${nota(x.nota_geral)}` : 'Sem nota ainda'}</span>
+        ${pode() ? `<span><button class="btn peq" data-cap="${x.id}">✏️ Capacidade/prazo</button> <button class="btn peq" data-aval="${x.id}">⭐ Avaliar</button></span>` : ''}
       </div>
     </div>`;
   }).join('')}</div>`;
@@ -138,15 +138,16 @@ function qualidade(lista) {
 // ---------- Modais ----------
 function modalCapacidade(x, depois) {
   modal({
-    titulo: `Capacidade · ${x.nome}`,
-    corpo: `<label class="campo">Quantas peças esta facção comporta ao mesmo tempo?
-        <input id="cap-v" type="number" min="0" step="10" value="${x.capacidade ?? ''}" placeholder="Ex.: 500"></label>
-      <p class="peq muted">Hoje ela está com <b>${num(x.em_aberto)}</b> peças nossas. Deixe vazio para tirar a capacidade.</p>`,
+    titulo: `Capacidade e prazo · ${x.nome}`,
+    corpo: `<div class="grade g2">
+        <label class="campo">Capacidade (peças ao mesmo tempo)<input id="cap-v" type="number" min="0" step="10" value="${x.capacidade ?? ''}" placeholder="Ex.: 500"></label>
+        <label class="campo">Prazo padrão (dias)<input id="cap-p" type="number" min="1" max="120" value="${x.prazo_padrao ?? ''}" placeholder="Ex.: 12"></label></div>
+      <p class="peq muted">Hoje ela está com <b>${num(x.em_aberto)}</b> peças nossas. A previsão de retorno de cada envio usa o prazo padrão; se com o lote novo ela passar da capacidade, o prazo aumenta na mesma proporção. Vazio = sem limite / 7 dias.</p>`,
     botoes: [{ texto: 'Cancelar' }, { texto: 'Salvar', classe: 'pri', acao: async (el) => {
-      const v = el.querySelector('#cap-v').value;
-      const r = await chamar(db, 'definir_capacidade', { p_faccao_id: x.id, p_capacidade: v === '' ? null : Number(v) });
+      const v = el.querySelector('#cap-v').value, pz = el.querySelector('#cap-p').value;
+      const r = await chamar(db, 'definir_faccao_parametros', { p_faccao_id: x.id, p_capacidade: v === '' ? null : Number(v), p_prazo: pz === '' ? null : Number(pz) });
       if (r === null) return false;
-      toast('Capacidade salva.', 'ok'); depois();
+      toast('Capacidade e prazo salvos.', 'ok'); depois();
     } }],
     aoAbrir: (el) => el.querySelector('#cap-v').select()
   });
@@ -154,22 +155,23 @@ function modalCapacidade(x, depois) {
 
 function modalCapacidades(lista, depois) {
   const ord = [...lista].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const inp = (k, x, v, extra) => `<input type="number" ${extra} data-k="${k}" data-fid="${x.id}" data-orig="${v ?? ''}" value="${v ?? ''}" style="width:100px;text-align:right">`;
   modal({
-    titulo: 'Cadastrar capacidades', largo: true,
-    corpo: `<p class="peq muted">Quantas peças cada facção comporta ao mesmo tempo. Altere só o que precisar e clique em Salvar.</p>
-      <div class="tabela-wrap"><table><thead><tr><th>Facção</th><th>Máquinas</th><th class="n">Com ela agora</th><th class="n" style="width:150px">Capacidade (peças)</th></tr></thead>
+    titulo: 'Capacidades e prazos', largo: true,
+    corpo: `<p class="peq muted">Capacidade = peças que a facção comporta ao mesmo tempo. Prazo padrão = dias que ela costuma levar dentro da capacidade. Os valores atuais das principais facções vêm do estudo de capacidade de 17/12/2026. Altere só o que precisar.</p>
+      <div class="tabela-wrap"><table><thead><tr><th>Facção</th><th>Máquinas</th><th class="n">Com ela agora</th><th class="n">Capacidade (peças)</th><th class="n">Prazo padrão (dias)</th></tr></thead>
       <tbody>${ord.map(x => `<tr><td><b>${h(x.nome)}</b></td><td class="peq muted">${h(x.maquinas || '')}</td><td class="n">${num(x.em_aberto)}</td>
-        <td class="n"><input type="number" min="0" step="10" data-capid="${x.id}" data-orig="${x.capacidade ?? ''}" value="${x.capacidade ?? ''}" style="width:120px;text-align:right"></td></tr>`).join('')}</tbody></table></div>`,
+        <td class="n">${inp('cap', x, x.capacidade, 'min="0" step="10"')}</td><td class="n">${inp('prazo', x, x.prazo_padrao, 'min="1" max="120"')}</td></tr>`).join('')}</tbody></table></div>`,
     botoes: [{ texto: 'Cancelar' }, { texto: 'Salvar', classe: 'pri', acao: async (el) => {
-      const mud = [...el.querySelectorAll('[data-capid]')].filter(i => i.value !== i.dataset.orig);
-      if (!mud.length) { toast('Nada foi alterado.'); return; }
-      let ok = 0;
-      for (const i of mud) {
-        const r = await chamar(db, 'definir_capacidade', { p_faccao_id: Number(i.dataset.capid), p_capacidade: i.value === '' ? null : Number(i.value) });
+      const ids = [...new Set([...el.querySelectorAll('[data-fid]')].filter(i => i.value !== i.dataset.orig).map(i => i.dataset.fid))];
+      if (!ids.length) { toast('Nada foi alterado.'); return; }
+      for (const id of ids) {
+        const cap = el.querySelector(`[data-k=cap][data-fid="${id}"]`).value, pz = el.querySelector(`[data-k=prazo][data-fid="${id}"]`).value;
+        const r = await chamar(db, 'definir_faccao_parametros', { p_faccao_id: Number(id), p_capacidade: cap === '' ? null : Number(cap), p_prazo: pz === '' ? null : Number(pz) });
         if (r === null) return false;
-        ok++; i.dataset.orig = i.value;
+        el.querySelectorAll(`[data-fid="${id}"]`).forEach(i => { i.dataset.orig = i.value; });
       }
-      toast(`${ok} capacidade(s) salva(s).`, 'ok'); depois();
+      toast(`${ids.length} facção(ões) atualizada(s).`, 'ok'); depois();
     } }]
   });
 }
