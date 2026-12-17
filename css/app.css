@@ -463,3 +463,35 @@ tr.prev-sel td{background:#fdf2f8!important}
 .prev-barra[hidden]{display:none}
 .prev-barra #prev-info{margin-right:auto}
 .prev-modo{margin:0 0 4px}
+
+/* ---------- Capacidade e Qualidade das Facções ---------- */
+.fc-kpis{margin-bottom:14px}
+.fc-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.fc-card{cursor:pointer;display:flex;flex-direction:column;gap:8px;padding:14px 16px;transition:box-shadow .15s}
+.fc-card:hover{box-shadow:0 4px 18px rgba(15,23,42,.10)}
+.fc-topo{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.fc-nome{font-size:.98rem;line-height:1.25}
+.fc-num{display:flex;align-items:baseline;gap:4px}
+.fc-big{font-size:1.5rem;font-weight:800;letter-spacing:-.02em}
+.fc-pct{margin-left:auto;font-weight:800;font-size:1.05rem;color:var(--sub)}
+.fc-pct.ok{color:var(--ok)} .fc-pct.info{color:var(--info)} .fc-pct.alerta{color:var(--alerta)} .fc-pct.erro{color:var(--erro)}
+.fc-barra{position:relative;height:10px;border-radius:6px;background:var(--linha);overflow:hidden}
+.fc-barra>span{display:block;height:100%;border-radius:6px;background:var(--sub)}
+.fc-barra.ok>span{background:var(--ok)} .fc-barra.info>span{background:var(--info)} .fc-barra.alerta>span{background:var(--alerta)} .fc-barra.erro>span{background:var(--erro)}
+.fc-excesso{position:absolute;right:0;top:0;bottom:0;width:12px;background:repeating-linear-gradient(135deg,#fff8 0 3px,transparent 3px 6px)}
+.fc-info{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--sub)}
+.fc-info b{color:var(--texto)}
+.txt-erro,.fc-info .txt-erro b{color:var(--erro)!important}
+.fc-rod{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto;padding-top:8px;border-top:1px solid var(--linha)}
+.fc-nota{display:inline-block;min-width:38px;text-align:center;font-weight:800;border-radius:8px;padding:2px 8px}
+.fc-nota.ok{background:var(--ok-bg);color:var(--ok)} .fc-nota.alerta{background:var(--alerta-bg);color:var(--alerta)} .fc-nota.erro{background:var(--erro-bg);color:var(--erro)}
+.fc-est{color:#f59e0b;letter-spacing:1px;white-space:nowrap}
+.fc-est .muted{color:#d1d5db}
+.fc-tab tr.clicavel{cursor:pointer} .fc-tab tr.clicavel:hover td{background:#f8fafc}
+.fc-como{margin-bottom:12px;padding:10px 14px} .fc-como summary{cursor:pointer;font-weight:700} .fc-como ul{margin:6px 0 0 18px}
+.fc-crit{margin-bottom:10px} .fc-crit>span{font-weight:600}
+.fc-estrelas{display:flex;align-items:center;gap:2px}
+.fc-estrelas button{border:0;background:none;font-size:1.9rem;line-height:1;color:#d1d5db;cursor:pointer;padding:0 2px}
+.fc-estrelas button.on{color:#f59e0b}
+.fc-estrelas [data-rot]{margin-left:8px}
+.fc-h3{font-size:.95rem;margin:16px 0 8px}

@@ -24,6 +24,7 @@ const ROTAS = [
   { hash: '#/corte', nome: '1 - Corte', ico: '✂️', modulo: 'corte', perfis: ['corte'] },
   { hash: '#/lotes', nome: '2 - Lotes / Envio', ico: '📦', modulo: 'lotes', perfis: ['faccao'] },
   { hash: '#/faccao', nome: '3 - Gestão de Facção', ico: '🧵', modulo: 'faccao', perfis: ['faccao'] },
+  { hash: '#/faccoes', nome: 'Capacidade e Qualidade', ico: '🏭', modulo: 'faccoes', perfis: ['faccao', 'qualidade', 'supervisor'] },
   { hash: '#/consertos', nome: 'Consertos', ico: '🛠️', modulo: 'consertos', perfis: ['faccao'] },
   { grupo: 'Produção' },
   { hash: '#/producao', nome: 'Produção Interna', ico: '⏱️', modulo: 'producao', perfis: ['producao'] },
