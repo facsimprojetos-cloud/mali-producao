@@ -1,5 +1,5 @@
 import { db, tem } from '../app.js';
-import { h, num, dataHora, chip, ler, toast, chamar, confirmar, pedirTexto } from '../util.js';
+import { h, num, dataHora, chip, ler, toast, chamar, confirmar, pedirTexto, modal, imprimirHtml } from '../util.js';
 
 // Estoque da loja (marketplace / produto acabado). Substitui a planilha ESTOQUE MALI e o web app de bipe.
 // Etiqueta: 12 dígitos = modelo (3) + cor (4) + tamanho (4) + dígito verificador.
@@ -10,7 +10,7 @@ let movBipe = 'SAIDA';
 const bipes = new Map();     // sku -> { sku, item, qtd }
 let fMov = { tipo: '', busca: '' };
 
-const TIPOS = { CARGA: 'Carga inicial', ENTRADA: 'Entrada (bipe)', SAIDA: 'Saída (bipe)', AJUSTE: 'Ajuste', INVENTARIO: 'Inventário', PRODUCAO: 'Entrada da produção' };
+const TIPOS = { CARGA: 'Carga inicial', ENTRADA: 'Entrada (bipe)', SAIDA: 'Saída (bipe)', AJUSTE: 'Ajuste (antigo)', INVENTARIO: 'Inventário', PRODUCAO: 'Entrada da produção' };
 
 export function digitoSku(s11) {
   let t = 0;
@@ -41,11 +41,12 @@ export async function render(el) {
   const pode = tem('loja') || tem('estoque');
   const { count: aguardando } = await db.from('loja_entradas').select('id', { count: 'exact', head: true }).eq('status', 'AGUARDANDO');
   el.innerHTML = `
-    <div class="cab"><div><h1>Estoque da Loja</h1><p>Produto acabado da loja / marketplace. Bipe de entrada e saída, ajustes, inventário e conferência do que chega da produção.</p></div></div>
+    <div class="cab"><div><h1>Estoque da Loja</h1><p>Produto acabado da loja / marketplace. Bipe de entrada e saída, inventário e conferência do que chega da produção.</p></div></div>
     <div class="abas">
       <button data-a="saldo" class="${aba === 'saldo' ? 'ativo' : ''}">Saldo</button>
       <button data-a="bipar" class="${aba === 'bipar' ? 'ativo' : ''}">Bipar</button>
       <button data-a="entradas" class="${aba === 'entradas' ? 'ativo' : ''}">Entradas da produção ${aguardando ? chip(String(aguardando), 'alerta') : ''}</button>
+      <button data-a="inv" class="${aba === 'inv' ? 'ativo' : ''}">Inventários</button>
       <button data-a="mov" class="${aba === 'mov' ? 'ativo' : ''}">Movimentos</button>
     </div>
     <div id="conteudo"><div class="vazio">Carregando…</div></div>`;
@@ -54,6 +55,7 @@ export async function render(el) {
   if (aba === 'saldo') return saldo(c, el, pode);
   if (aba === 'bipar') return bipar(c, el, pode);
   if (aba === 'entradas') return entradas(c, el, pode);
+  if (aba === 'inv') return inventarios(c);
   return movimentos(c);
 }
 
@@ -93,7 +95,7 @@ async function saldo(c, el, pode) {
   const neg = linhas.filter(x => x.saldo < 0);
   const sel = (id, rot, vals, atual, vazio = 'Todos') => `<label class="campo">${rot}<select id="${id}"><option value="">${vazio}</option>${vals.map(v => `<option ${String(v) === atual ? 'selected' : ''}>${h(v)}</option>`).join('')}</select></label>`;
   const editando = modo !== 'ver';
-  const colEd = { ajuste: 'Ajuste (+/−)', inventario: 'Contado', minimos: 'Novo mínimo' }[modo];
+  const colEd = { inventario: 'Contado', minimos: 'Novo mínimo' }[modo];
   const kpi = (rot, val, cls = '', sub = '') => `<div class="kpi ${cls}"><div class="rot">${rot}</div><div class="val">${val}</div>${sub ? `<div class="peq muted">${sub}</div>` : ''}</div>`;
 
   c.innerHTML = `
@@ -113,16 +115,14 @@ async function saldo(c, el, pode) {
         ${visao === 'tabela' ? sel('fp', 'Produto', uniq('produto'), f.produto) + sel('fc', 'Cor', uniq('cor'), f.cor) + sel('ft', 'Tamanho', tams, f.tam) : ''}
       </div>
       ${pode && !editando ? `<div class="acoes" style="margin-top:8px">
-        <button class="btn" data-m="ajuste" title="Somar ou tirar peças de vários itens de uma vez, com motivo">± Ajuste em massa</button>
         <button class="btn" data-m="inventario" title="Digitar o que foi contado na prateleira; o sistema corrige o saldo">📋 Inventário</button>
         <button class="btn" data-m="minimos" title="Definir o estoque mínimo de cada cor e tamanho">Estoque mínimo</button>
       </div>
-      <p class="muted peq" style="margin-top:4px"><b>Ajuste em massa</b>: soma ou tira peças (ex.: +5, −2) com um motivo. <b>Inventário</b>: digita o que foi contado e o sistema lança a diferença. <b>Estoque mínimo</b>: define o mínimo de cada tamanho (fica amarelo quando o saldo está abaixo).</p>` : ''}
+      <p class="muted peq" style="margin-top:4px"><b>Inventário</b>: digita o que foi contado e o sistema corrige o saldo; fica registrado quem contou, quando e cada diferença (aba Inventários). <b>Estoque mínimo</b>: define o mínimo de cada tamanho (fica amarelo quando o saldo está abaixo).</p>` : ''}
       ${pode && editando ? `<div class="aviso-box" style="position:sticky;top:0;z-index:5;margin-top:10px">
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
-          <div><b style="font-size:1.05em">${{ ajuste: '± Ajuste em massa', inventario: '📋 Inventário', minimos: 'Estoque mínimo' }[modo]}</b> <span id="mud" class="forte"></span><br>
-          ${{ ajuste: 'Abra um produto e digite em cada tamanho quanto somar (ex.: 5) ou tirar (ex.: -2). Pode passar por vários produtos antes de gravar; ao gravar pede o motivo.',
-              inventario: 'Abra um produto e digite em cada tamanho a quantidade contada. Tamanho em branco não muda. Pode passar por vários produtos antes de gravar; o sistema lança a diferença.',
+          <div><b style="font-size:1.05em">${{ inventario: '📋 Inventário', minimos: 'Estoque mínimo' }[modo]}</b> <span id="mud" class="forte"></span><br>
+          ${{ inventario: 'Abra um produto e digite em cada tamanho a quantidade contada. Tamanho em branco não muda. Pode passar por vários produtos antes de gravar; ao gravar pede uma observação e registra quem fez.',
               minimos: 'Abra um produto e digite o estoque mínimo de cada tamanho. Pode passar por vários produtos antes de gravar.' }[modo]}</div>
           <div class="acoes"><button class="btn" id="cancelar">Cancelar</button><button class="btn pri" id="gravar">Gravar</button></div>
         </div></div>` : ''}
@@ -210,18 +210,16 @@ async function saldo(c, el, pode) {
     if (!ed.size) return toast('Nada alterado.', 'erro');
     const itens = [...ed.entries()].map(([k, v]) => { const [p, co, t] = k.split('|').map(Number); return { produto_id: p, cor_id: co, tamanho_id: t, v: Math.trunc(+v) }; });
     let r;
-    if (modo === 'ajuste') {
-      const motivo = await pedirTexto('Ajuste em massa', `${num(itens.length)} linha(s), total ${num(itens.reduce((s, x) => s + x.v, 0))} peça(s).`, { rotulo: 'Motivo do ajuste', botao: 'Lançar ajuste', classe: 'pri' });
-      if (!motivo) return;
-      r = await chamar(db, 'loja_ajustar', { p_itens: itens.map(x => ({ produto_id: x.produto_id, cor_id: x.cor_id, tamanho_id: x.tamanho_id, qtd: x.v })), p_obs: motivo });
-    } else if (modo === 'inventario') {
-      if (!await confirmar('Inventário', `Gravar a contagem de ${num(itens.length)} linha(s)? O sistema lança a diferença entre o contado e o saldo.`, 'Gravar contagem')) return;
-      r = await chamar(db, 'loja_inventario', { p_itens: itens.map(x => ({ produto_id: x.produto_id, cor_id: x.cor_id, tamanho_id: x.tamanho_id, contado: x.v })), p_obs: 'Inventário' });
+    if (modo === 'inventario') {
+      const obs = await pedirTexto('Gravar inventário', `${num(itens.length)} tamanho(s) contado(s). O sistema lança a diferença entre o contado e o saldo e registra quem fez.`,
+        { rotulo: 'Observação (ex.: contagem da prateleira A)', botao: 'Gravar inventário', classe: 'pri' });
+      if (!obs) return;
+      r = await chamar(db, 'loja_inventario', { p_itens: itens.map(x => ({ produto_id: x.produto_id, cor_id: x.cor_id, tamanho_id: x.tamanho_id, contado: x.v })), p_obs: obs });
     } else {
       r = await chamar(db, 'loja_salvar_minimos', { p_itens: itens.map(x => ({ produto_id: x.produto_id, cor_id: x.cor_id, tamanho_id: x.tamanho_id, minimo: Math.max(0, x.v) })) });
     }
     if (r === null) return;
-    toast(modo === 'inventario' ? `${num(r)} diferença(s) lançada(s).` : 'Gravado.', 'ok');
+    toast(modo === 'inventario' ? `Inventário gravado: ${num(r)} diferença(s) lançada(s).` : 'Gravado.', 'ok');
     modo = 'ver'; saldo(c, el, pode);
   });
 }
@@ -351,4 +349,31 @@ async function movimentos(c) {
   c.querySelector('#mt').onchange = (e) => { fMov.tipo = e.target.value; movimentos(c); };
   c.querySelector('#mb').oninput = (e) => { fMov.busca = e.target.value; desenhar(); };
   desenhar();
+}
+
+// ---------------- Inventários (documentação) ----------------
+async function inventarios(c) {
+  const l = await ler(db.from('v_loja_inventarios').select('*').order('em', { ascending: false }).limit(300));
+  c.innerHTML = `<div class="card"><h3>Inventários gravados</h3>
+    <p class="muted peq">Cada contagem fica registrada com quem fez, quando, a observação e todos os tamanhos contados (saldo do sistema × contado). Clique para ver o detalhe ou imprimir.</p>
+    <div class="tabela-wrap"><table><thead><tr><th>Quando</th><th>Quem fez</th><th>Observação</th><th class="n">Tamanhos contados</th><th class="n">Com diferença</th><th class="n">Sobra</th><th class="n">Falta</th><th></th></tr></thead><tbody>
+    ${l.map(i => `<tr><td>${dataHora(i.em)}</td><td class="forte">${h(i.usuario || i.usuario_email || '—')}</td><td>${h(i.obs)}</td><td class="n">${num(i.itens)}</td>
+      <td class="n">${i.itens_diferenca ? chip(num(i.itens_diferenca), 'alerta') : chip('0', 'ok')}</td><td class="n">${i.pecas_mais ? '+' + num(i.pecas_mais) : ''}</td><td class="n" style="color:var(--erro)">${i.pecas_menos ? '−' + num(i.pecas_menos) : ''}</td>
+      <td><button class="btn peq" data-i="${i.id}">Ver</button></td></tr>`).join('') || '<tr><td colspan="8" class="vazio">Nenhum inventário gravado ainda.</td></tr>'}
+    </tbody></table></div></div>`;
+  c.querySelectorAll('[data-i]').forEach(b => b.onclick = () => detalheInventario(l.find(x => x.id === b.dataset.i)));
+}
+
+async function detalheInventario(inv) {
+  const itens = await ler(db.from('v_loja_inventario_itens').select('*').eq('inventario_id', inv.id).order('produto').order('cor').order('tamanho_ordem'));
+  const tabela = (imp) => `<table ${imp ? 'style="width:100%;border-collapse:collapse;font-size:11px" border="1" cellpadding="4"' : ''}><thead><tr><th>Código</th><th>Produto</th><th>Cor</th><th>Tam.</th><th>Sistema</th><th>Contado</th><th>Diferença</th></tr></thead><tbody>
+    ${itens.map(x => `<tr><td>${h(x.sku || '')}</td><td>${h(x.produto)}</td><td>${h(x.cor)}</td><td>${h(x.tamanho)}</td><td class="n">${num(x.saldo_sistema)}</td><td class="n">${num(x.contado)}</td>
+      <td class="n forte" ${x.diferenca < 0 ? 'style="color:#b91c1c"' : ''}>${x.diferenca ? (x.diferenca > 0 ? '+' : '') + num(x.diferenca) : '—'}</td></tr>`).join('')}</tbody></table>`;
+  const cab = `<p><b>Data:</b> ${dataHora(inv.em)} &nbsp; <b>Responsável:</b> ${h(inv.usuario || inv.usuario_email || '—')}<br><b>Observação:</b> ${h(inv.obs)}<br>
+    <b>Tamanhos contados:</b> ${num(inv.itens)} &nbsp; <b>Com diferença:</b> ${num(inv.itens_diferenca)} &nbsp; <b>Sobra:</b> +${num(inv.pecas_mais)} &nbsp; <b>Falta:</b> −${num(inv.pecas_menos)}</p>`;
+  modal({ titulo: 'Inventário', largo: true, corpo: cab + `<div class="tabela-wrap">${tabela(false)}</div>`, botoes: [
+    { texto: 'Fechar' },
+    { texto: '🖨 Imprimir', classe: 'pri', fecha: false, acao: () => { imprimirHtml(`<div style="font-family:sans-serif;padding:10mm"><h2>MALI — Inventário do estoque da loja</h2>${cab}${tabela(true)}
+      <p style="margin-top:20mm">_______________________________<br>Assinatura do responsável</p></div>`); return false; } },
+  ] });
 }
