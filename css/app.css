@@ -451,3 +451,15 @@ tr.au-det td{background:#f8fafc}
 .au-barra #au-sel{margin-right:auto}
 .au-barra[hidden]{display:none}
 .au-tab td.forte a{white-space:nowrap}
+
+/* Gestão de Facção: alterar previsão em lote */
+.prev-topo{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:4px 0 6px}
+.prev-chk{width:16px;height:16px;vertical-align:-2px;cursor:pointer}
+tr.prev-sel td{background:#fdf2f8!important}
+.nowrap{white-space:nowrap}
+.btn-ico{border:0;background:transparent;cursor:pointer;padding:2px 4px;border-radius:6px;font-size:.85rem}
+.btn-ico:hover{background:#f1f5f9}
+.prev-barra{position:sticky;bottom:10px;z-index:20;display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:12px;padding:10px 14px;background:rgba(15,23,42,.96);color:#fff;border-radius:14px;box-shadow:0 10px 30px rgba(15,23,42,.25)}
+.prev-barra[hidden]{display:none}
+.prev-barra #prev-info{margin-right:auto}
+.prev-modo{margin:0 0 4px}
