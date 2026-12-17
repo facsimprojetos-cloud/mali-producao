@@ -5,19 +5,19 @@ alter table mali.saidas add column if not exists precos_por uuid;
 
 create or replace function mali.definir_precos_saida(p_saida_id uuid, p_itens jsonb)
  returns numeric language plpgsql security definer set search_path to '' as $$
-declare s record; it jsonb; v_val numeric;
+declare v_s record; it jsonb; v_val numeric;
 begin
   perform mali.exigir_perfil('financeiro');
-  select s.*, t.gera_valor into s from mali.saidas s join mali.tipos_saida t on t.id = s.tipo_saida_id where s.id = p_saida_id for update of s;
-  if not found or s.status = 'Cancelado' then raise exception 'Pedido não encontrado ou cancelado.'; end if;
+  select sa.id, sa.status, t.gera_valor into v_s from mali.saidas sa join mali.tipos_saida t on t.id = sa.tipo_saida_id where sa.id = p_saida_id for update of sa;
+  if not found or v_s.status = 'Cancelado' then raise exception 'Pedido não encontrado ou cancelado.'; end if;
   for it in select * from jsonb_array_elements(coalesce(p_itens, '[]')) loop
     if coalesce((it->>'preco')::numeric, -1) < 0 then raise exception 'Preço inválido.'; end if;
-    update mali.saida_itens set preco_unit = (it->>'preco')::numeric where id = (it->>'item_id')::uuid and saida_id = s.id;
+    update mali.saida_itens set preco_unit = (it->>'preco')::numeric where id = (it->>'item_id')::uuid and saida_id = v_s.id;
   end loop;
-  v_val := case when s.gera_valor then (select coalesce(sum(qtd * preco_unit), 0) from mali.saida_itens where saida_id = s.id) else 0 end;
+  v_val := case when v_s.gera_valor then (select coalesce(sum(qtd * preco_unit), 0) from mali.saida_itens where saida_id = v_s.id) else 0 end;
   update mali.saidas set precos_em = now(), precos_por = auth.uid(),
-    valor_previsto = case when status = 'Fechado' then v_val else valor_previsto end where id = s.id;
-  perform mali._audit('definir_precos_saida', 'saidas', s.id::text, jsonb_build_object('valor', v_val));
+    valor_previsto = case when status = 'Fechado' then v_val else valor_previsto end where id = v_s.id;
+  perform mali._audit('definir_precos_saida', 'saidas', v_s.id::text, jsonb_build_object('valor', v_val));
   return v_val;
 end $$;
 revoke execute on function mali.definir_precos_saida(uuid, jsonb) from public, anon;
