@@ -9,11 +9,12 @@ export async function render(el) {
   const pode = tem('estoque');
   el.innerHTML = `
     <div class="cab"><div><h1>Estoque</h1><p>Estoque semi-acabado, em duas categorias: <b>liso</b> (veio da inspeção, ainda pode ir para a estamparia) e <b>estampado</b> (já passou pela estamparia, não volta para ela). Daqui vai para a estamparia (só liso) ou para a embalagem.</p></div>
-      ${pode ? '<button class="btn acento" id="ajuste">± Ajuste de estoque</button>' : ''}</div>
+      <div class="acoes">${pode ? '<button class="btn" id="emb-conj">📦 Embalar conjunto</button><button class="btn acento" id="ajuste">± Ajuste de estoque</button>' : ''}</div></div>
     <div class="abas"><button data-a="saldo" class="${aba === 'saldo' ? 'ativo' : ''}">Saldo</button><button data-a="mov" class="${aba === 'mov' ? 'ativo' : ''}">Movimentações</button></div>
     <div id="alvo"></div>`;
   el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { aba = b.dataset.a; render(el); });
   el.querySelector('#ajuste')?.addEventListener('click', () => ajuste({}, () => render(el)));
+  el.querySelector('#emb-conj')?.addEventListener('click', async () => { const { liberar } = await import('./embalagem.js'); liberar({}, () => render(el)); });
   const alvo = el.querySelector('#alvo');
 
   if (aba === 'mov') {
@@ -43,12 +44,18 @@ export async function render(el) {
       ${itens.map(x => `<tr><td>${h(x.produto)}</td><td>${h(x.cor)}</td><td>${h(x.tamanho)}</td><td>${chip(CAT[x.categoria] || x.categoria, x.categoria === 'ESTAMPADO' ? 'info' : '')}</td><td class="n">${num(x.entradas)}</td><td class="n">${num(x.saidas)}</td><td class="n">${num(x.ajustes)}</td>
         <td class="n forte">${num(x.saldo)}</td><td><div class="acoes">
         ${pode ? `<button class="btn peq" data-aj="${x.produto_id}|${x.cor_id}|${x.tamanho_id}|${x.categoria}">±</button>` : ''}
+        ${x.saldo > 0 && pode ? `<button class="btn peq pri" data-emb="${x.produto_id}|${x.cor_id}|${x.tamanho_id}|${x.categoria}|${x.saldo}">📦 Embalar</button>` : ''}
         ${x.saldo > 0 && x.categoria === 'LISO' && (tem('estamparia') || pode) ? `<button class="btn peq" data-op="${x.produto_id}|${x.cor_id}|${x.tamanho_id}|${x.saldo}">🎨 Estampar</button>` : ''}
         </div></td></tr>`).join('')}`).join('') || '<tr><td colspan="9" class="vazio">Estoque vazio.</td></tr>'}</tbody></table></div>`;
   ligarFiltros(alvo, el);
   alvo.querySelector('#zer').onchange = (e) => { zerados = e.target.checked; render(el); };
   alvo.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { fCat = b.dataset.cat; render(el); });
   alvo.querySelectorAll('[data-aj]').forEach(b => b.onclick = () => { const [p, c, t, cat] = b.dataset.aj.split('|'); ajuste({ p: +p, c: +c, t: +t, cat }, () => render(el)); });
+  alvo.querySelectorAll('[data-emb]').forEach(b => b.onclick = async () => {
+    const [p, c, t, cat, s] = b.dataset.emb.split('|');
+    const { liberar } = await import('./embalagem.js');
+    liberar({ produto_id: +p, cor_id: +c, tamanho_id: +t, categoria: cat, qtd: +s }, () => render(el));
+  });
   alvo.querySelectorAll('[data-op]').forEach(b => b.onclick = async () => {
     const [p, c, t, s] = b.dataset.op.split('|').map(Number);
     const { novaOp } = await import('./etapas.js');
