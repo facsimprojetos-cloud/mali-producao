@@ -83,7 +83,7 @@ function ocupacao(lista) {
       <div class="fc-barra ${cls}"><span style="width:${larg}%"></span>${p > 100 ? '<i class="fc-excesso"></i>' : ''}</div>
       <div class="fc-info peq">
         <span>${livre == null ? '' : livre >= 0 ? `Cabe mais <b>${num(livre)}</b>` : `<b class="txt-erro">${num(-livre)} acima</b>`}</span>
-        <span>${num(x.envios_abertos)} envio(s)</span>
+        ${x.em_aberto ? `<span>${num(x.envios_abertos)} envio(s)${x.em_conserto ? ` · ${num(x.em_conserto)} pç em conserto` : ''}</span>` : `<span>Nada com ela agora${x.ultimo_envio ? ` · último envio ${data(x.ultimo_envio)}` : ''}</span>`}
         ${x.atrasado ? `<span class="txt-erro">${num(x.atrasado)} atrasadas</span>` : ''}
         ${x.mais_antigo != null ? `<span>Mais antigo: ${num(x.mais_antigo)} dias</span>` : ''}
       </div>
@@ -208,7 +208,7 @@ async function modalDetalhe(x, depois) {
     titulo: x.nome, largo: true,
     corpo: `
       <div class="grade g4 fc-kpis">
-        <div class="kpi"><div class="rot">Com ela agora</div><div class="val">${num(x.em_aberto)}</div><div class="peq muted">capacidade ${x.capacidade > 0 ? num(x.capacidade) : '—'} · ${chip(sit, cls)}</div></div>
+        <div class="kpi"><div class="rot">Com ela agora</div><div class="val">${num(x.em_aberto)}</div>${x.em_conserto ? `<div class="peq muted">${num(x.em_producao)} em produção + ${num(x.em_conserto)} em conserto</div>` : ''}<div class="peq muted">capacidade ${x.capacidade > 0 ? num(x.capacidade) : '—'} · ${chip(sit, cls)}</div></div>
         <div class="kpi"><div class="rot">Defeito no retorno</div><div class="val">${pct(x.defeito_pct)}</div><div class="peq muted">últimos ${D.dias} dias</div></div>
         <div class="kpi"><div class="rot">No prazo</div><div class="val">${x.pontual_pct == null ? '—' : num(x.pontual_pct) + '%'}</div><div class="peq muted">${x.lead_dias == null ? '' : `${num(x.lead_dias, 1)} dias em média`}</div></div>
         <div class="kpi"><div class="rot">Nota geral</div><div class="val">${x.nota_geral == null ? '—' : num(x.nota_geral, 1)}</div><div class="peq muted">qualidade ${x.nota_qualidade ?? '—'} · prazo ${x.nota_prazo ?? '—'} · avaliação ${x.nota_avaliacao ?? '—'}</div></div>
