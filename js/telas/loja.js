@@ -286,18 +286,18 @@ async function entradas(c, el, pode) {
   pend.forEach(e => { const k = String(e.saida_numero); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(e); });
   c.innerHTML = `
     <div class="card"><h3>Aguardando conferência</h3>
-      <p class="muted peq">Chegam aqui os pedidos de saída do tipo marketplace fechados na Expedição. Confira as peças, ajuste a quantidade se vier diferente e confirme: só então entram no saldo da loja.</p>
+      <p class="muted peq">Chegam aqui os pedidos de saída do tipo marketplace fechados na Expedição. Confira as peças, ajuste a quantidade se vier diferente e confirme: só então entram no saldo da loja. A tonalidade não conta no estoque: CHOCOLATE 2 entra como CHOCOLATE.</p>
       ${grupos.size ? [...grupos.entries()].map(([n, l]) => `
         <div style="margin-top:12px"><div class="acoes"><b>Pedido ${h(n)}</b><span class="muted peq">fechado ${l[0].fechado_em ? dataHora(l[0].fechado_em) : ''} · ${num(l.reduce((s, x) => s + x.qtd, 0))} peça(s)</span>
           ${pode ? `<button class="btn pri" data-tudo="${h(n)}">Confirmar pedido inteiro</button>` : ''}</div>
         <div class="tabela-wrap"><table><thead><tr><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Enviado</th>${pode ? '<th class="n">Recebido</th><th></th>' : ''}</tr></thead><tbody>
-        ${l.map(e => `<tr><td>${h(e.produto)}</td><td>${h(e.cor)}</td><td>${h(e.tamanho)}</td><td class="n forte">${num(e.qtd)}</td>
+        ${l.map(e => `<tr><td>${h(e.produto)}</td><td>${h(e.cor_loja)}${e.cor_loja !== e.cor ? ` <span class="peq muted">(${h(e.cor)})</span>` : ''}</td><td>${h(e.tamanho)}</td><td class="n forte">${num(e.qtd)}</td>
           ${pode ? `<td class="n"><input class="inp num" type="number" min="0" step="1" data-r="${e.id}" value="${e.qtd}" style="width:80px"></td><td><button class="btn" data-c="${e.id}">Confirmar</button></td>` : ''}</tr>`).join('')}
         </tbody></table></div></div>`).join('') : '<div class="vazio">Nada aguardando.</div>'}
     </div>
     <div class="card" style="margin-top:12px"><h3>Conferidas (últimas 200)</h3>
       <div class="tabela-wrap"><table><thead><tr><th>Pedido</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Enviado</th><th class="n">Recebido</th><th>Situação</th><th>Conferido</th></tr></thead><tbody>
-      ${feitas.map(e => `<tr><td>${h(e.saida_numero)}</td><td>${h(e.produto)}</td><td>${h(e.cor)}</td><td>${h(e.tamanho)}</td><td class="n">${num(e.qtd)}</td><td class="n">${num(e.qtd_recebida)}</td>
+      ${feitas.map(e => `<tr><td>${h(e.saida_numero)}</td><td>${h(e.produto)}</td><td>${h(e.cor_loja)}${e.cor_loja !== e.cor ? ` <span class="peq muted">(${h(e.cor)})</span>` : ''}</td><td>${h(e.tamanho)}</td><td class="n">${num(e.qtd)}</td><td class="n">${num(e.qtd_recebida)}</td>
         <td>${e.status === 'CONFIRMADA' ? chip('Confirmada', 'ok') : chip('Divergente', 'alerta')}${e.obs ? ` <span class="peq muted">${h(e.obs)}</span>` : ''}</td>
         <td class="peq muted">${h(e.conferido_por || '')} ${e.confirmado_em ? dataHora(e.confirmado_em) : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="vazio">Nenhuma ainda.</td></tr>'}
       </tbody></table></div></div>`;
