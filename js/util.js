@@ -200,16 +200,6 @@ export function imprimirEtiquetasVolume(lote, produto, tamanhos) {
   setTimeout(() => window.print(), 300);
 }
 
-// Etiqueta QR da caixa da produção interna: uma por sublote (cor × tamanho). QR = código do sublote.
-export function imprimirEtiquetasCaixa(itens) {
-  const area = document.getElementById('impressao');
-  area.className = 'modo-caixa';
-  area.innerHTML = `<div class="cx-folha">${itens.map(x => `
-    <div class="cx"><div class="cx-qr">${qrSvg(x.sublote)}</div>
-      <div class="cx-d"><b>${h(x.lote)}</b><span>${h(x.produto)}</span><span>${h(x.sublote)}</span><span>${h(x.cor)} · ${h(x.tamanho)} · ${h(x.qtd)} peças</span></div></div>`).join('')}</div>`;
-  setTimeout(() => window.print(), 300);
-}
-
 export function imprimirHtml(html) {
   const area = document.getElementById('impressao');
   area.className = '';

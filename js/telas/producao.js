@@ -1,5 +1,5 @@
 import { db, tem } from '../app.js';
-import { h, num, data, dataHora, chip, chamar, ler, cadastros, toast, minutos, formModal, hojeISO, confirmar, imprimirEtiquetasCaixa } from '../util.js';
+import { h, num, data, dataHora, chip, chamar, ler, cadastros, toast, minutos, formModal, hojeISO, confirmar } from '../util.js';
 
 const codigoQr = (v) => String(v || '').trim().replace(/^PI\|/i, '');
 const loteBase = (l) => String(l || '').replace(/\.\d+$/, '');
@@ -165,4 +165,18 @@ async function renderEtiquetas(alvo) {
     imprimirEtiquetasCaixa(sel.flatMap(g => g.subs.map(x => ({ sublote: x.lote, lote: g.lote, produto: x.produto, cor: x.cor, tamanho: x.tamanho, qtd: x.qtd }))));
   };
   desenhar();
+}
+
+// (fica aqui e não no util.js para não depender do util.js em cache no navegador)
+function qrCaixa(texto) {
+  const q = window.qrcode(0, 'M'); q.addData(String(texto)); q.make();
+  return q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+}
+function imprimirEtiquetasCaixa(itens) {
+  const area = document.getElementById('impressao');
+  area.className = 'modo-caixa';
+  area.innerHTML = `<div class="cx-folha">${itens.map(x => `
+    <div class="cx"><div class="cx-qr">${qrCaixa(x.sublote)}</div>
+      <div class="cx-d"><b>${h(x.lote)}</b><span>${h(x.produto)}</span><span>${h(x.sublote)}</span><span>${h(x.cor)} · ${h(x.tamanho)} · ${h(x.qtd)} peças</span></div></div>`).join('')}</div>`;
+  setTimeout(() => window.print(), 300);
 }
