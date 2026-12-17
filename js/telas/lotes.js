@@ -134,7 +134,7 @@ async function telaEnvio(itens, depois) {
         const r = await chamar(db, 'prever_retorno', { p_faccao_id: fid, p_qtd: tq }, { silencioso: true });
         if (!r || meu !== seqPrev || prevManual) return;
         m.querySelector('#prev').value = r.data;
-        const base = r.prazo_padrao ? `Prazo padrão desta facção: <b>${r.prazo_padrao} dias</b>` : 'Facção sem prazo padrão cadastrado: usando <b>7 dias</b>';
+        const base = r.prazo_padrao ? `Prazo padrão desta facção: <b>${r.prazo_padrao} dias</b>` : `Facção sem prazo padrão cadastrado: usando <b>${r.prazo_base} dias</b>`;
         const cap = r.capacidade ? ` · com este lote ela fica com <b>${num(r.depois)}</b> de ${num(r.capacidade)} peças (${num(r.ocupacao_depois)}%)` : ` · ela ficará com ${num(r.depois)} peças (sem capacidade cadastrada)`;
         info.innerHTML = base + cap + (r.acima ? ` · <b class="txt-erro">acima da capacidade: previsão aumentada para ${r.dias} dias</b>` : '');
         info.classList.toggle('alerta', !!r.acima);
